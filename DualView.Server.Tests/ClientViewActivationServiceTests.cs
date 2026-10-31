@@ -68,6 +68,40 @@ public class ClientViewActivationServiceTests
     }
 
     [Fact]
+    public async Task RecentSuccessfulActivationGivesNextRequestThirtySecondsToRespond()
+    {
+        var fixture = new Fixture();
+        fixture.Service.ShowImporter();
+        await fixture.Tick();
+        fixture.Service.ImporterShown(Assert.Single(fixture.Requests));
+        fixture.Clock.Advance(299);
+        fixture.Service.ShowImporter();
+        fixture.Clock.Advance(29);
+        await fixture.Tick();
+        Assert.Equal(0, fixture.Launcher.Attempts);
+        Assert.Equal(2, fixture.Requests.Count);
+        fixture.Clock.Advance(1);
+        await fixture.Tick();
+        Assert.Equal(1, fixture.Launcher.Attempts);
+    }
+
+    [Fact]
+    public async Task ExpiredSuccessfulActivationAndStaleAcknowledgementDoNotExtendLaunchDelay()
+    {
+        var fixture = new Fixture();
+        fixture.Service.ShowImporter();
+        await fixture.Tick();
+        var firstRequest = Assert.Single(fixture.Requests);
+        fixture.Service.ImporterShown(firstRequest);
+        fixture.Clock.Advance(300);
+        fixture.Service.ImporterShown(firstRequest);
+        fixture.Service.ShowImporter();
+        fixture.Clock.Advance(3);
+        await fixture.Tick();
+        Assert.Equal(1, fixture.Launcher.Attempts);
+    }
+
+    [Fact]
     public async Task MissingLauncherStillNotifiesClients()
     {
         var fixture = new Fixture(null);

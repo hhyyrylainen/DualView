@@ -7,6 +7,8 @@ public sealed class ClientViewActivationService : BackgroundService, IClientView
 {
     private static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan ConnectionGracePeriod = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan RecentActivationWindow = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan RecentActivationGracePeriod = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan LaunchCooldown = TimeSpan.FromMinutes(1);
 
     private readonly IHubContext<DataHub, IDataHub> hub;
@@ -18,6 +20,8 @@ public sealed class ClientViewActivationService : BackgroundService, IClientView
 
     private Guid? pendingRequest;
     private DateTimeOffset requestedAt;
+    private TimeSpan launchDelay;
+    private DateTimeOffset? lastSuccessfulActivation;
     private DateTimeOffset? lastConnection;
     private DateTimeOffset? lastLaunchAttempt;
 
@@ -41,6 +45,10 @@ public sealed class ClientViewActivationService : BackgroundService, IClientView
 
             pendingRequest = Guid.NewGuid();
             requestedAt = timeProvider.GetUtcNow();
+            launchDelay = lastSuccessfulActivation.HasValue &&
+                requestedAt - lastSuccessfulActivation.Value < RecentActivationWindow
+                ? RecentActivationGracePeriod
+                : RetryInterval;
         }
     }
 
@@ -57,7 +65,10 @@ public sealed class ClientViewActivationService : BackgroundService, IClientView
         lock (stateLock)
         {
             if (pendingRequest == requestId)
+            {
+                lastSuccessfulActivation = timeProvider.GetUtcNow();
                 pendingRequest = null;
+            }
         }
     }
 
@@ -89,7 +100,7 @@ public sealed class ClientViewActivationService : BackgroundService, IClientView
         {
             // Determine if it is time to attempt a GUI launch
             var now = timeProvider.GetUtcNow();
-            if (pendingRequest != requestId || now - requestedAt < RetryInterval ||
+            if (pendingRequest != requestId || now - requestedAt < launchDelay ||
                 (lastConnection.HasValue && now - lastConnection.Value < ConnectionGracePeriod) ||
                 (lastLaunchAttempt.HasValue && now - lastLaunchAttempt.Value < LaunchCooldown) ||
                 string.IsNullOrWhiteSpace(configuration.GUILauncher))
