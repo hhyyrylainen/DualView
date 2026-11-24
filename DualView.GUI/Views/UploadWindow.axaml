@@ -83,7 +83,8 @@
             <Button Grid.Column="3" Content="Clear All" Command="{Binding RemoveAll}" />
             <Button Grid.Column="4" Content="Select All" Command="{Binding SelectAll}" />
             <Button Grid.Column="5" Content="Upload" Command="{Binding StartUpload}" IsEnabled="{Binding !IsUploading}"
-                    Classes="accent" />
+                    Background="{DynamicResource ToggleButtonBackgroundChecked}"
+                    Foreground="{DynamicResource ToggleButtonForegroundChecked}" />
             <Button Grid.Column="6" Content="Close" Click="OnCloseClick" />
         </Grid>
     </Grid>

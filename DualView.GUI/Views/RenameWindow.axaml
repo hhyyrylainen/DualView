@@ -15,10 +15,12 @@
 
     <StackPanel Margin="10" Spacing="10">
         <TextBox Text="{Binding NewName}" PlaceholderText="Enter new name..." />
-        
+
         <TextBlock Text="{Binding ErrorMessage}" Foreground="Red" IsVisible="{Binding !IsValid}" TextWrapping="Wrap" />
 
-        <Button Content="Apply" Command="{Binding Apply}" IsEnabled="{Binding IsValid}" 
-                HorizontalAlignment="Right" Classes="accent" />
+        <Button Content="Apply" Command="{Binding Apply}" IsEnabled="{Binding IsValid}"
+                HorizontalAlignment="Right"
+                Background="{DynamicResource ToggleButtonBackgroundChecked}"
+                Foreground="{DynamicResource ToggleButtonForegroundChecked}" />
     </StackPanel>
 </Window>

@@ -62,7 +62,9 @@
 
         <!-- Bottom Buttons -->
         <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" Margin="0,10,0,0">
-            <Button Content="Apply" Command="{Binding Apply}" Classes="accent" />
+            <Button Content="Apply" Command="{Binding Apply}"
+                    Background="{DynamicResource ToggleButtonBackgroundChecked}"
+                    Foreground="{DynamicResource ToggleButtonForegroundChecked}" />
             <Button Content="Close" Click="OnCloseClick" />
         </StackPanel>
     </Grid>
