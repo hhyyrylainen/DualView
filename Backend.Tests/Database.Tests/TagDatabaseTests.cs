@@ -261,6 +261,26 @@ public class TagDatabaseTests
     }
 
     [Fact]
+    public async Task Parser_RemovesTrailingClosingParenthesisAsFallback()
+    {
+        await using var context = SqliteTestHelpers.CreateContext(seed: true);
+        var service = SqliteTestHelpers.CreateService(context);
+        var buildingId = await service.CreateTagAsync("building", TagCategory.DescribeCharacterObject);
+        var parser = new TagParser(service);
+
+        var fallback = await parser.ParseTag("building)");
+
+        Assert.NotNull(fallback);
+        Assert.Equal(buildingId, fallback.TagId);
+
+        var exactId = await service.CreateTagAsync("building)", TagCategory.DescribeCharacterObject);
+        var exactMatch = await parser.ParseTag("building)");
+
+        Assert.NotNull(exactMatch);
+        Assert.Equal(exactId, exactMatch.TagId);
+    }
+
+    [Fact]
     public async Task UploadSection_MultipleAliasesApplyTagOnlyOnce()
     {
         await using var context = SqliteTestHelpers.CreateContext(seed: true);

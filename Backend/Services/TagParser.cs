@@ -66,8 +66,8 @@ public class TagParser : ITagParser
             return applied;
         }
 
-        // 6. Heuristics (e.g. removing 's')
-        if (str.EndsWith('s') && str.Length > 1)
+        // 6. Retry without a trailing 's' or ')'
+        if (str.Length > 1 && str[^1] is 's' or ')')
         {
             return await ParseTag(str[..^1]);
         }
