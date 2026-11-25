@@ -130,6 +130,7 @@ builder.Services.AddSingleton<ClientViewActivationService>();
 builder.Services.AddSingleton<IClientViewActivationService>(sp =>
     sp.GetRequiredService<ClientViewActivationService>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ClientViewActivationService>());
+builder.Services.AddSingleton<IViewTracker, ViewTracker>();
 
 // Register data folder service
 builder.Services.AddSingleton<IDataFolderService>(dataFolderService);
