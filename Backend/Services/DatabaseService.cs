@@ -95,6 +95,28 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
         return dbContext.SaveChangesAsync();
     }
 
+    public async Task SaveViewTimestampsAsync(IReadOnlyDictionary<long, DateTime> mediaViews,
+        IReadOnlyDictionary<long, DateTime> collectionViews, CancellationToken cancellationToken)
+    {
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+
+        foreach (var (id, viewedAt) in mediaViews)
+        {
+            await dbContext.MediaFiles.IgnoreQueryFilters()
+                .Where(m => m.Id == id && (m.LastViewed == null || m.LastViewed < viewedAt))
+                .ExecuteUpdateAsync(setters => setters.SetProperty(m => m.LastViewed, viewedAt), cancellationToken);
+        }
+
+        foreach (var (id, viewedAt) in collectionViews)
+        {
+            await dbContext.Collections
+                .Where(c => c.Id == id && (c.LastViewed == null || c.LastViewed < viewedAt))
+                .ExecuteUpdateAsync(setters => setters.SetProperty(c => c.LastViewed, viewedAt), cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+    }
+
     public async Task SaveAppSettingsAsync(DualViewSettings settings)
     {
         await SaveAsync();

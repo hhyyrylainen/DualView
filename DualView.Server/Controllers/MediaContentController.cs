@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using DualView.Shared.Models.Enums;
 using Backend.Models;
 using Backend.Services;
+using DualView.Server.Services;
 using Microsoft.AspNetCore.Mvc;
 
 namespace DualView.Server.Controllers;
@@ -19,14 +20,17 @@ public class MediaContentController : Controller
     private readonly IDatabaseService databaseService;
     private readonly IDataFolderService dataFolderService;
     private readonly IMediaProcessingService mediaProcessingService;
+    private readonly IViewTracker viewTracker;
 
     public MediaContentController(ILogger<MediaContentController> logger, IDatabaseService databaseService,
-        IDataFolderService dataFolderService, IMediaProcessingService mediaProcessingService)
+        IDataFolderService dataFolderService, IMediaProcessingService mediaProcessingService,
+        IViewTracker viewTracker)
     {
         this.logger = logger;
         this.databaseService = databaseService;
         this.dataFolderService = dataFolderService;
         this.mediaProcessingService = mediaProcessingService;
+        this.viewTracker = viewTracker;
     }
 
     [HttpGet("{mediaId:long}/content")]
@@ -44,10 +48,12 @@ public class MediaContentController : Controller
         if (localPath == null)
             return NotFound();
 
+        var stream = System.IO.File.OpenRead(localPath);
+        viewTracker.TrackMediaView(mediaId);
+
         // This gives the shortened name, but as it is basically never downloaded, this should be fine;
         // we can add a separate endpoint for browser downloads if wanted
-        return File(System.IO.File.OpenRead(localPath), media.MediaType.ToMimeType(),
-            media.OriginalFileName, true);
+        return File(stream, media.MediaType.ToMimeType(), media.OriginalFileName, true);
     }
 
     [HttpGet("{mediaId:long}/thumbnail")]

@@ -20,6 +20,9 @@ public interface IDatabaseService : IDatabaseCommonService, IDisposable
     /// <returns>Task</returns>
     public Task SaveAsync();
 
+    public Task SaveViewTimestampsAsync(IReadOnlyDictionary<long, DateTime> mediaViews,
+        IReadOnlyDictionary<long, DateTime> collectionViews, CancellationToken cancellationToken);
+
     // Media folders
     public Task<List<MediaFolder>> GetMediaFoldersAsync(long? limitToParent = null);
     public Task<MediaFolder?> GetMediaFolderAsync(long id);

@@ -5,6 +5,7 @@ using DualView.Shared.Requests;
 using Backend.Models;
 using Backend.Services;
 using Backend.Utilities;
+using DualView.Server.Services;
 using Microsoft.AspNetCore.Mvc;
 
 namespace DualView.Server.Controllers;
@@ -15,12 +16,14 @@ public class CollectionController : Controller
 {
     private readonly IDatabaseService databaseService;
     private readonly ICollectionSimilarityService collectionSimilarityService;
+    private readonly IViewTracker viewTracker;
 
     public CollectionController(IDatabaseService databaseService,
-        ICollectionSimilarityService collectionSimilarityService)
+        ICollectionSimilarityService collectionSimilarityService, IViewTracker viewTracker)
     {
         this.databaseService = databaseService;
         this.collectionSimilarityService = collectionSimilarityService;
+        this.viewTracker = viewTracker;
     }
 
     [HttpPost("{id:long}/sortByVisualSimilarity")]
@@ -147,13 +150,18 @@ public class CollectionController : Controller
         [Required] int page, int pageSize = 100, CollectionSortColumn sortColumn = CollectionSortColumn.CollectionOrder,
         SortDirection sortDirection = SortDirection.Ascending, string? search = null)
     {
-        return await databaseService.GetCollectionContents(id, page, pageSize, sortColumn, sortDirection, search);
+        var contents = await databaseService.GetCollectionContents(id, page, pageSize, sortColumn, sortDirection,
+            search);
+        viewTracker.TrackCollectionView(id);
+        return contents;
     }
 
     [HttpGet("{id:long}/allContents")]
     public async Task<ActionResult<List<MediaFileDTO>>> GetAllCollectionContents([Required] long id)
     {
-        return (await databaseService.GetCollectionContents(id)).ConvertToDTO<MediaFile, MediaFileDTO>();
+        var contents = (await databaseService.GetCollectionContents(id)).ConvertToDTO<MediaFile, MediaFileDTO>();
+        viewTracker.TrackCollectionView(id);
+        return contents;
     }
 
     [HttpGet("{id:long}/browseInfo")]
