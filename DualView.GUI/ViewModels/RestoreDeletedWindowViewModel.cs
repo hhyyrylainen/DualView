@@ -24,6 +24,7 @@ public class RestoreDeletedWindowViewModel : ViewModelBase, IDisposable
     private readonly IServiceProvider? serviceProvider;
 
     private int mediaPageIndex;
+    private bool disposed;
 
     // Design time constructor
     public RestoreDeletedWindowViewModel()
@@ -132,15 +133,18 @@ public class RestoreDeletedWindowViewModel : ViewModelBase, IDisposable
 
     public void Dispose()
     {
-        Hamburger.Dispose();
+        if (disposed)
+            return;
 
+        disposed = true;
+        Hamburger.Dispose();
+        ClearDeletedMedia();
+    }
+
+    private void ClearDeletedMedia()
+    {
         foreach (var group in DeletedMedia)
-        {
-            foreach (var config in group.Configurations)
-            {
-                config.Dispose();
-            }
-        }
+            group.Dispose();
 
         DeletedMedia.Clear();
     }
@@ -191,41 +195,36 @@ public class RestoreDeletedWindowViewModel : ViewModelBase, IDisposable
 
     private async Task LoadMedia()
     {
-        if (databaseService == null)
+        if (disposed || databaseService == null)
             return;
 
         try
         {
             var media = await databaseService.GetDeletedMediaAsync(MediaPageSize + 1,
                 mediaPageIndex * MediaPageSize);
-            HasNextMediaPage = media.Count > MediaPageSize;
 
-            var groups = media.Take(MediaPageSize).GroupBy(m => m.Id)
-                .Select(g =>
-                {
-                    var first = g.First();
-                    var group = new DeletedMediaGroupViewModel(first);
-                    foreach (var m in g)
-                    {
-                        group.Configurations.Add(
-                            new DeletedMediaConfigViewModel(new ConfiguredMediaDTO(m), StartMediaRestore,
-                                serviceProvider!));
-                    }
-
-                    return group;
-                }).ToList();
-
-            Dispatcher.UIThread.Post(() =>
+            await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                foreach (var group in DeletedMedia)
-                {
-                    foreach (var config in group.Configurations)
-                    {
-                        config.Dispose();
-                    }
-                }
+                if (disposed)
+                    return;
 
-                DeletedMedia.Clear();
+                HasNextMediaPage = media.Count > MediaPageSize;
+
+                var groups = media.Take(MediaPageSize).GroupBy(m => m.Id)
+                    .Select(mediaGroup =>
+                    {
+                        var group = new DeletedMediaGroupViewModel(mediaGroup.First());
+                        foreach (var item in mediaGroup)
+                        {
+                            group.Configurations.Add(
+                                new DeletedMediaConfigViewModel(new ConfiguredMediaDTO(item), StartMediaRestore,
+                                    serviceProvider!));
+                        }
+
+                        return group;
+                    }).ToList();
+
+                ClearDeletedMedia();
                 foreach (var group in groups)
                 {
                     DeletedMedia.Add(group);
@@ -379,7 +378,7 @@ public class RestoreDeletedWindowViewModel : ViewModelBase, IDisposable
         MainWindowViewModel.AddTrailingMenuItems(Hamburger, windowService);
     }
 
-    public class DeletedMediaGroupViewModel : ViewModelBase
+    public class DeletedMediaGroupViewModel : ViewModelBase, IDisposable
     {
         public DeletedMediaGroupViewModel(MediaFileDTO mediaFile)
         {
@@ -390,6 +389,14 @@ public class RestoreDeletedWindowViewModel : ViewModelBase, IDisposable
         public long MediaFileId { get; }
         public string OriginalFileName { get; }
         public ObservableCollection<DeletedMediaConfigViewModel> Configurations { get; } = new();
+
+        public void Dispose()
+        {
+            foreach (var configuration in Configurations)
+                configuration.Dispose();
+
+            Configurations.Clear();
+        }
     }
 
     public class DeletedMediaConfigViewModel : ViewModelBase, IDisposable

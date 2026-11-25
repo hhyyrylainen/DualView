@@ -44,6 +44,7 @@ public sealed class MediaCollectionWindowViewModel : ViewModelBase, IDisposable
     private CollectionMediaRemovalResult? latestRemoval;
     private ICollectionBrowse? collectionBrowse;
     private List<long>? originalPageMediaIds;
+    private bool disposed;
 
     public MediaCollectionWindowViewModel()
     {
@@ -424,7 +425,7 @@ public sealed class MediaCollectionWindowViewModel : ViewModelBase, IDisposable
 
     public async Task RefreshItems()
     {
-        if (databaseService == null || collectionId == null)
+        if (disposed || databaseService == null || collectionId == null)
             return;
 
         try
@@ -463,13 +464,14 @@ public sealed class MediaCollectionWindowViewModel : ViewModelBase, IDisposable
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
+                if (disposed)
+                    return;
+
                 CollectionItemCount = collectionTotal;
                 OnPropertyChanged(nameof(CollectionItemCount));
                 OnPropertyChanged(nameof(CollectionStatistics));
                 TotalPages = IsVisualSimilarityMode ? 1 : (int)Math.Ceiling((double)totalItems / PageSize);
-                foreach (var item in CollectionItems)
-                    item.Dispose();
-                CollectionItems.Clear();
+                ClearCollectionItems();
                 originalPageMediaIds = content.Select(item => item.Id).ToList();
                 HasUnsavedOrderChanges = false;
                 foreach (var item in content)
@@ -511,6 +513,11 @@ public sealed class MediaCollectionWindowViewModel : ViewModelBase, IDisposable
 
     public void Dispose()
     {
+        if (disposed)
+            return;
+
+        disposed = true;
+
         try
         {
             visualSimilarityCancellation?.Cancel();
@@ -521,9 +528,19 @@ public sealed class MediaCollectionWindowViewModel : ViewModelBase, IDisposable
             // Not serious if already disposed
         }
 
-        foreach (var item in CollectionItems)
-            item.Dispose();
+        ClearCollectionItems();
         Hamburger.Dispose();
+    }
+
+    private void ClearCollectionItems()
+    {
+        foreach (var item in CollectionItems)
+        {
+            item.OnSelectionChanged -= OnItemSelectionChanged;
+            item.Dispose();
+        }
+
+        CollectionItems.Clear();
     }
 
     private async Task SaveOrderAsync()

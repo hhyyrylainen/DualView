@@ -28,6 +28,7 @@ public class ImportWindowViewModel : ViewModelBase, IDisposable
     private readonly Lock remoteScanEventLock = new();
     private readonly List<RemoteScanEventDTO> remoteScanEventsReceivedDuringLoad = new();
     private bool loadingRemoteScanEvents;
+    private bool disposed;
 
     private List<RecentImportSectionDTO> loadedRecentSections = new();
     private List<MissingTagDTO> loadedMissingTags = new();
@@ -234,7 +235,7 @@ public class ImportWindowViewModel : ViewModelBase, IDisposable
 
     public async Task ReloadAsync()
     {
-        if (databaseService == null)
+        if (disposed || databaseService == null)
             return;
 
         try
@@ -247,6 +248,9 @@ public class ImportWindowViewModel : ViewModelBase, IDisposable
             var recentSections = await recentSectionsTask;
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
+                if (disposed)
+                    return;
+
                 loadedRecentSections = recentSections;
                 var existingSections = Sections.ToDictionary(section => section.Id);
                 var refreshedSections = sections.Select(section =>
@@ -353,6 +357,11 @@ public class ImportWindowViewModel : ViewModelBase, IDisposable
 
     public void Dispose()
     {
+        if (disposed)
+            return;
+
+        disposed = true;
+
         signalRService?.OnUploadSectionsUpdated -= OnUploadSectionsUpdated;
         signalRService?.OnUploadSectionActiveChanged -= OnUploadSectionActiveChanged;
         signalRService?.OnMissingTagsUpdated -= OnMissingTagsUpdated;
@@ -361,8 +370,13 @@ public class ImportWindowViewModel : ViewModelBase, IDisposable
         signalRService?.OnScannedCollectionUpdated -= OnScannedCollectionUpdated;
         foreach (var section in Sections)
             section.Dispose();
+
+        Sections.Clear();
+
         foreach (var collection in ScannedCollections)
             collection.Dispose();
+
+        ScannedCollections.Clear();
         Hamburger.Dispose();
     }
 
@@ -502,7 +516,7 @@ public class ImportWindowViewModel : ViewModelBase, IDisposable
 
     private void AddOrUpdateScannedCollection(ScannedCollectionDTO collection)
     {
-        if (backendAPI == null || serviceProvider == null || windowService == null)
+        if (disposed || backendAPI == null || serviceProvider == null || windowService == null)
             return;
 
         var existing = ScannedCollections.FirstOrDefault(item => item.Id == collection.Id);

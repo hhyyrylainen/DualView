@@ -24,6 +24,7 @@ public sealed class ScannedCollectionViewModel : ViewModelBase, IDisposable, ICo
     private readonly IWindowService? windowService;
     private CancellationTokenSource? statusRefreshCancellation;
     private bool updatingSelectionBatch;
+    private bool disposed;
     private int targetNameSearchVersion;
     private long id;
 
@@ -137,6 +138,9 @@ public sealed class ScannedCollectionViewModel : ViewModelBase, IDisposable, ICo
 
     public void UpdateFromServer(ScannedCollectionDTO collection)
     {
+        if (disposed)
+            return;
+
         id = collection.Id;
         GalleryUrl = collection.GalleryUrl;
         if (string.IsNullOrWhiteSpace(TargetName))
@@ -272,6 +276,11 @@ public sealed class ScannedCollectionViewModel : ViewModelBase, IDisposable, ICo
 
     public void Dispose()
     {
+        if (disposed)
+            return;
+
+        disposed = true;
+
         try
         {
             statusRefreshCancellation?.Cancel();
@@ -287,6 +296,8 @@ public sealed class ScannedCollectionViewModel : ViewModelBase, IDisposable, ICo
             item.OnSelectionChanged -= OnMediaSelectionChanged;
             item.Dispose();
         }
+
+        Media.Clear();
     }
 
     public async Task LoadTargetNameSuggestionsAsync(string search)

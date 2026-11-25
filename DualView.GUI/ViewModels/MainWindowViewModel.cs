@@ -44,6 +44,7 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
     private int currentPage = 1;
     private int totalPages = 1;
     private int pageSize = 100;
+    private bool disposed;
 
     // Default constructor for design-time
     public MainWindowViewModel()
@@ -356,7 +357,7 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
 
     public async Task RefreshItems()
     {
-        if (databaseService == null || logger == null || windowService == null)
+        if (disposed || databaseService == null || logger == null || windowService == null)
             return;
 
         try
@@ -425,6 +426,14 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
+                if (disposed)
+                {
+                    foreach (var item in newItems)
+                        item.Dispose();
+
+                    return;
+                }
+
                 TotalPages = Math.Max(1, (int)Math.Ceiling((double)totalItemsCount / pageSize));
 
                 // TODO: make a smarter refresh
@@ -494,6 +503,11 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
 
     public void Dispose()
     {
+        if (disposed)
+            return;
+
+        disposed = true;
+
         if (backendStatusService != null)
         {
             backendStatusService.OnStatusChanged -= OnBackendConnectionChanged;
@@ -516,11 +530,12 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
             // signalRService.OnAIJobUpdated -= CheckJobUpdate;
         }
 
-        foreach (var task in MainItems)
+        foreach (var item in MainItems)
         {
-            task.Dispose();
+            item.Dispose();
         }
 
+        MainItems.Clear();
         Hamburger.Dispose();
         searchDebounceCancellation?.Cancel();
         searchDebounceCancellation?.Dispose();

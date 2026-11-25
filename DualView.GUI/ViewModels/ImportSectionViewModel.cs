@@ -38,6 +38,7 @@ public sealed class ImportSectionViewModel : ViewModelBase, IDisposable
     private CancellationTokenSource? folderPathInitializationCancellation;
     private CancellationTokenSource? importStatusCancellation;
     private bool isInitialized;
+    private bool disposed;
     private int folderPathInitializationCount;
     private bool isRefreshingActive;
 
@@ -653,6 +654,10 @@ public sealed class ImportSectionViewModel : ViewModelBase, IDisposable
 
     public void Dispose()
     {
+        if (disposed)
+            return;
+
+        disposed = true;
         isInitialized = false;
         foreach (var media in Media)
         {
@@ -660,6 +665,7 @@ public sealed class ImportSectionViewModel : ViewModelBase, IDisposable
             media.Dispose();
         }
 
+        Media.Clear();
         FolderPicker.PropertyChanged -= OnFolderPickerPropertyChanged;
         FolderPicker.Dispose();
         DisposeSelectedImageViewer();
@@ -763,6 +769,9 @@ public sealed class ImportSectionViewModel : ViewModelBase, IDisposable
 
     private void ApplySectionDetails(UploadSectionDTO section)
     {
+        if (disposed)
+            return;
+
         isInitialized = false;
         try
         {
@@ -785,6 +794,9 @@ public sealed class ImportSectionViewModel : ViewModelBase, IDisposable
 
     private void ApplySectionContents(UploadSectionDTO section)
     {
+        if (disposed)
+            return;
+
         var existingViewers = Media.ToDictionary(item => ((ServerMediaSource)item.MediaToShow!).ServerId);
         var desiredViewers = new List<MediaViewerViewModel>();
         foreach (var media in section.Media)
