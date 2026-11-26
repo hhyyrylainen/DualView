@@ -12,6 +12,10 @@ namespace DualView.GUI.Controls;
 
 public class CustomImageControl : Control, IBrushPreviewTarget
 {
+    // An attached control has not been proven to be in the viewport until Avalonia reports its effective
+    // viewport. Start empty so off-screen controls cannot begin loading while waiting for that report.
+    private Rect lastViewport;
+
     // Define a property to bind from XAML/ViewModel
     public static readonly DirectProperty<CustomImageControl, WriteableBitmap?> SourceProperty =
         AvaloniaProperty.RegisterDirect<CustomImageControl, WriteableBitmap?>(
@@ -159,50 +163,21 @@ public class CustomImageControl : Control, IBrushPreviewTarget
         }
     }
 
-    // An attached control has not been proven to be in the viewport until Avalonia reports its effective
-    // viewport. Start empty so off-screen controls cannot begin loading while waiting for that report.
-    private Rect lastViewport;
+    public IRenderHook? RenderHook
+    {
+        get;
+        set
+        {
+            if (field == value)
+                return;
+            field = value;
+            InvalidateVisual();
+        }
+    }
 
     public CustomImageControl()
     {
         EffectiveViewportChanged += OnEffectiveViewportChanged;
-    }
-
-    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
-    {
-        base.OnAttachedToVisualTree(e);
-
-        // The control may be reused after being detached. Do not carry a previous in-viewport state into the
-        // new visual tree before the new effective viewport has been calculated.
-        lastViewport = new();
-        IsVisibleInViewport = false;
-
-        if (TopLevel.GetTopLevel(this) is Window window)
-        {
-            window.PropertyChanged += OnWindowPropertyChanged;
-        }
-
-        UpdateVisibility();
-    }
-
-    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
-    {
-        base.OnDetachedFromVisualTree(e);
-
-        IsVisibleInViewport = false;
-
-        if (TopLevel.GetTopLevel(this) is Window window)
-        {
-            window.PropertyChanged -= OnWindowPropertyChanged;
-        }
-    }
-
-    private void OnWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
-    {
-        if (e.Property == Window.WindowStateProperty || e.Property == Window.IsVisibleProperty)
-        {
-            UpdateVisibility();
-        }
     }
 
     public static void UpdateFrame(WriteableBitmap target, MagickImage frame)
@@ -274,18 +249,6 @@ public class CustomImageControl : Control, IBrushPreviewTarget
         b = ptr[2];
 
         a = alpha ? ptr[3] : (byte)255;
-    }
-
-    public IRenderHook? RenderHook
-    {
-        get;
-        set
-        {
-            if (field == value)
-                return;
-            field = value;
-            InvalidateVisual();
-        }
     }
 
     public static WriteableBitmap CreateBitmap(MagickImage frame)
@@ -368,6 +331,43 @@ public class CustomImageControl : Control, IBrushPreviewTarget
         double imageY = (controlRelativeY - destRect.Y) / destRect.Height * sourceSize.Height;
 
         return new Point(imageX, imageY);
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+
+        // The control may be reused after being detached. Do not carry a previous in-viewport state into the
+        // new visual tree before the new effective viewport has been calculated.
+        lastViewport = new();
+        IsVisibleInViewport = false;
+
+        if (TopLevel.GetTopLevel(this) is Window window)
+        {
+            window.PropertyChanged += OnWindowPropertyChanged;
+        }
+
+        UpdateVisibility();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+
+        IsVisibleInViewport = false;
+
+        if (TopLevel.GetTopLevel(this) is Window window)
+        {
+            window.PropertyChanged -= OnWindowPropertyChanged;
+        }
+    }
+
+    private void OnWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == Window.WindowStateProperty || e.Property == Window.IsVisibleProperty)
+        {
+            UpdateVisibility();
+        }
     }
 
     private static unsafe void CopyFramePixels(ILockedFramebuffer target, MagickImage frame, bool allowContiguousCopy)
