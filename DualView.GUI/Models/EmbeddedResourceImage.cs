@@ -138,9 +138,11 @@ public class EmbeddedResourceImage : IVisualMediaSource
         return image;
     }
 
-    public Task<MagickImage> GetCurrentFrameAsync(CancellationToken token)
+    public Task UseCurrentFrameAsync(Action<MagickImage> useFrame, CancellationToken token)
     {
-        return Task.FromResult(image);
+        token.ThrowIfCancellationRequested();
+        useFrame(image);
+        return Task.CompletedTask;
     }
 
     public TimeSpan GetNextFrameTime()

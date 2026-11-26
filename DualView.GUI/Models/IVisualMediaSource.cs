@@ -29,7 +29,10 @@ public interface IVisualMediaSource : IDisposable
 
     public MagickImage GetCurrentFrame();
 
-    public Task<MagickImage> GetCurrentFrameAsync(CancellationToken token);
+    /// <summary>
+    ///   Runs the callback while the current frame is valid. The callback must finish using the frame before returning.
+    /// </summary>
+    public Task UseCurrentFrameAsync(Action<MagickImage> useFrame, CancellationToken token);
 
     public TimeSpan GetNextFrameTime();
     public void AdvanceFrame();

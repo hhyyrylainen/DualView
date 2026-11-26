@@ -179,7 +179,7 @@ public class ImageViewerWindowViewModel : ViewModelBase, IDisposable
     public void ShowMedia(IVisualMediaSource source, IMediaAssociatedWindows? extraData,
         ICollectionBrowse? browsingSupport)
     {
-        Media.MediaToShow = source;
+        Media.ReplaceMedia(source);
 
         if (source is ServerMediaSource serverSource && source is not ScannedMediaSource)
             OnDisplayedMediaChanged?.Invoke(serverSource.ServerId);
@@ -291,7 +291,6 @@ public class ImageViewerWindowViewModel : ViewModelBase, IDisposable
             return;
 
         var refreshedMedia = currentMedia.Clone();
-        currentMedia.Dispose();
         ShowMedia(refreshedMedia, Media.MediaOpenResources, collectionBrowse);
     }
 
@@ -602,7 +601,6 @@ public class ImageViewerWindowViewModel : ViewModelBase, IDisposable
             if (media == null)
                 return;
 
-            Media.MediaToShow?.Dispose();
             ShowMedia(media, Media.MediaOpenResources, collectionBrowse);
         }
         catch (Exception e)
@@ -719,7 +717,6 @@ public class ImageViewerWindowViewModel : ViewModelBase, IDisposable
             if (nextMedia == null)
                 return;
 
-            Media.MediaToShow?.Dispose();
             ShowMedia(nextMedia, Media.MediaOpenResources, collectionBrowse);
         }
         catch (Exception e)

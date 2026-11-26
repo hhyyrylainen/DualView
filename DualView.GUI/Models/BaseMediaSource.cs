@@ -187,21 +187,32 @@ public abstract class BaseMediaSource(IServiceProvider serviceProvider) : IDispo
         return frame;
     }
 
-    public async Task<MagickImage> GetCurrentFrameAsync(CancellationToken token)
+    public async Task UseCurrentFrameAsync(Action<MagickImage> useFrame, CancellationToken token)
     {
-        MagickImage? frame;
-
         await LoadActionLock.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            frame = GetCurrentFrameInternal();
+            token.ThrowIfCancellationRequested();
+            useFrame(GetCurrentFrameInternal());
         }
         finally
         {
             LoadActionLock.Release();
         }
+    }
 
-        return frame;
+    public void Dispose()
+    {
+        LoadActionLock.Wait();
+        try
+        {
+            Dispose(true);
+            GC.SuppressFinalize(this);
+        }
+        finally
+        {
+            LoadActionLock.Release();
+        }
     }
 
     private MagickImage GetCurrentFrameInternal()
@@ -227,21 +238,6 @@ public abstract class BaseMediaSource(IServiceProvider serviceProvider) : IDispo
         }
 
         return frame;
-    }
-
-    public void Dispose()
-    {
-        LoadActionLock.Wait(TimeSpan.FromSeconds(20));
-
-        try
-        {
-            Dispose(true);
-            GC.SuppressFinalize(this);
-        }
-        finally
-        {
-            LoadActionLock.Release();
-        }
     }
 
     protected async Task StartVideo(Stream media, bool thumbnail = false)

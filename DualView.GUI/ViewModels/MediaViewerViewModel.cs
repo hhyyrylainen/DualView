@@ -21,6 +21,7 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
     private readonly IWindowService? windowService;
 
     private readonly Lock taskLock = new();
+    private readonly Lock bitmapLock = new();
 
     private IBrush normalBackground = Brushes.Transparent;
     private IBrush selectedBackground = Brushes.AliceBlue;
@@ -550,6 +551,24 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
         await Dispatcher.UIThread.InvokeAsync(() => OnPropertyChanged(nameof(CurrentFrameBitmap)));
     }
 
+    public void ReplaceMedia(IVisualMediaSource source)
+    {
+        var previousMedia = MediaToShow;
+        if (ReferenceEquals(previousMedia, source))
+            return;
+
+        Task? previousLoad;
+        lock (taskLock)
+        {
+            previousLoad = imageLoadTask;
+            animationTokenSource?.Cancel();
+        }
+
+        MediaToShow = source;
+        if (previousMedia != null)
+            _ = Task.Run(() => DisposeReplacedMediaAsync(previousLoad, previousMedia));
+    }
+
     public void Dispose()
     {
         Task? loadTask;
@@ -577,17 +596,7 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
 
     private async Task DisposeAfterLoadTaskAsync(Task? loadTask, IVisualMediaSource? media)
     {
-        if (loadTask != null)
-        {
-            try
-            {
-                await loadTask.ConfigureAwait(false);
-            }
-            catch (Exception e)
-            {
-                logger?.LogInformation(e, "Image load task stopped while disposing media viewer");
-            }
-        }
+        await WaitForLoadTaskAsync(loadTask).ConfigureAwait(false);
 
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
@@ -598,12 +607,39 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
                 if (ReferenceEquals(MediaToShow, media))
                     MediaToShow = null;
 
-                CurrentFrameBitmap?.Dispose();
-                CurrentFrameBitmap = null;
+                UnloadDisplay();
                 OnSelectionChanged = null;
                 OnDisplayedFrameChanged = null;
             }
         });
+    }
+
+    private async Task DisposeReplacedMediaAsync(Task? loadTask, IVisualMediaSource media)
+    {
+        await WaitForLoadTaskAsync(loadTask).ConfigureAwait(false);
+        try
+        {
+            media.Dispose();
+        }
+        catch (Exception e)
+        {
+            logger?.LogError(e, "Failed to dispose the previous media source");
+        }
+    }
+
+    private async Task WaitForLoadTaskAsync(Task? loadTask)
+    {
+        if (loadTask == null)
+            return;
+
+        try
+        {
+            await loadTask.ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            logger?.LogInformation(e, "Image load task stopped while releasing media");
+        }
     }
 
     private void StartLoadingTask()
@@ -666,14 +702,18 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
             return;
 
         // Set background icon if it is a folder or collection
-        if (MediaToShow is ServerMediaSource serverSource)
+        if (media is ServerMediaSource serverSource)
         {
             if (serverSource.Info.IsFolder)
             {
                 BackgroundSource = EmbeddedResourceImage.GetFolderIconConverted();
 
                 // Folders do not show any images for now
-                CurrentFrameBitmap = null;
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    if (CanDisplayFrame(media, token))
+                        UnloadDisplay();
+                });
                 return;
             }
 
@@ -721,7 +761,11 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
                 return;
 
             logger?.LogError(e, "Failed to load media for view");
-            await Dispatcher.UIThread.InvokeAsync(UnloadDisplay);
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (CanDisplayFrame(media, token))
+                    UnloadDisplay();
+            });
             return;
         }
 
@@ -736,75 +780,83 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
 
     private async Task LoadCurrentFrameForDisplay(IVisualMediaSource media, CancellationToken token)
     {
-        // This runs on the background thread so that the bitmap creation doesn't lag the UI thread
+        WriteableBitmap? newBitmap = null;
         try
         {
-            // Need to cancel this operation if disposed
-            // TODO: should this be a waitable task on dispose?
-            if (disposed || token.IsCancellationRequested)
+            if (!CanDisplayFrame(media, token))
                 return;
 
-            var frame = await media.GetCurrentFrameAsync(token).ConfigureAwait(false);
-
-            var avaloniaBitmap = CurrentFrameBitmap;
-
-            bool canReuse = avaloniaBitmap != null &&
-                            avaloniaBitmap.PixelSize.Width == (int)frame.Width &&
-                            avaloniaBitmap.PixelSize.Height == (int)frame.Height;
-
-            if (avaloniaBitmap != null && frame.HasAlpha && avaloniaBitmap.Format != PixelFormats.Rgba8888)
-                canReuse = false;
-
-            if (avaloniaBitmap != null && !frame.HasAlpha && avaloniaBitmap.Format != PixelFormats.Rgb24)
-                canReuse = false;
-
-            if (avaloniaBitmap == null || !canReuse)
+            await media.UseCurrentFrameAsync(frame =>
             {
-                // Create a new bitmap on the background thread
-                avaloniaBitmap = CustomImageControl.CreateBitmap(frame);
-
-                // And only swap on the main thread to reduce lag
-                await Dispatcher.UIThread.InvokeAsync(() =>
+                lock (bitmapLock)
                 {
-                    if (disposed || token.IsCancellationRequested)
+                    if (!CanDisplayFrame(media, token))
                         return;
 
-                    var old = CurrentFrameBitmap;
-                    CurrentFrameBitmap = avaloniaBitmap;
-                    old?.Dispose();
-                });
-            }
-            else
+                    var bitmap = CurrentFrameBitmap;
+                    var format = frame.HasAlpha ? PixelFormats.Rgba8888 : PixelFormats.Rgb24;
+                    if (bitmap != null && bitmap.Format == format &&
+                        bitmap.PixelSize.Width == frame.Width && bitmap.PixelSize.Height == frame.Height)
+                    {
+                        CustomImageControl.UpdateFrame(bitmap, frame);
+                        return;
+                    }
+                }
+
+                // The frame remains protected during the copy. Publishing waits until the media lock is released.
+                newBitmap = CustomImageControl.CreateBitmap(frame);
+            }, token).ConfigureAwait(false);
+
+            await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                if (disposed || token.IsCancellationRequested)
+                if (!CanDisplayFrame(media, token))
                     return;
 
-                // Can reuse existing bitmap
-                CustomImageControl.UpdateFrame(avaloniaBitmap, frame);
+                lock (bitmapLock)
+                {
+                    if (newBitmap == null)
+                    {
+                        OnPropertyChanged(nameof(CurrentFrameBitmap));
+                    }
+                    else
+                    {
+                        var oldBitmap = CurrentFrameBitmap;
+                        CurrentFrameBitmap = newBitmap;
+                        newBitmap = null;
+                        oldBitmap?.Dispose();
+                    }
+                }
+            });
 
-                // Notify on the main thread that the pixels changed
-                await ForceRedrawAsync().ConfigureAwait(false);
-            }
+            if (!CanDisplayFrame(media, token))
+                return;
 
             if (media.IsAnimated)
-            {
-                if (disposed || token.IsCancellationRequested)
-                    return;
-
-                // Trigger frame advance once time to show the next frame
                 _ = Task.Run(() => OnFrameTimeAdvance(media.GetNextFrameTime(), media, token), token);
-            }
 
             OnDisplayedFrameChanged?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception e)
         {
-            if (token.IsCancellationRequested)
+            if (!CanDisplayFrame(media, token))
                 return;
 
             logger?.LogError(e, "Failed to get current frame from media");
-            await Dispatcher.UIThread.InvokeAsync(UnloadDisplay);
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (CanDisplayFrame(media, token))
+                    UnloadDisplay();
+            });
         }
+        finally
+        {
+            newBitmap?.Dispose();
+        }
+    }
+
+    private bool CanDisplayFrame(IVisualMediaSource media, CancellationToken token)
+    {
+        return !token.IsCancellationRequested && !disposed && IsVisible && ReferenceEquals(MediaToShow, media);
     }
 
     private async Task OnFrameTimeAdvance(TimeSpan nextFrameTime, IVisualMediaSource media, CancellationToken token)
@@ -877,8 +929,12 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
 
     private void UnloadDisplay()
     {
-        CurrentFrameBitmap?.Dispose();
-        CurrentFrameBitmap = null;
+        lock (bitmapLock)
+        {
+            var bitmap = CurrentFrameBitmap;
+            CurrentFrameBitmap = null;
+            bitmap?.Dispose();
+        }
     }
 
     private void GetBrushes()
