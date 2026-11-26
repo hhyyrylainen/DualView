@@ -205,30 +205,10 @@ public class CustomImageControl : Control, IBrushPreviewTarget
         }
     }
 
-    public static unsafe void UpdateFrame(WriteableBitmap target, MagickImage frame)
+    public static void UpdateFrame(WriteableBitmap target, MagickImage frame)
     {
-        using (var lockedBitmap = target.Lock())
-        {
-            using var sourcePixels = frame.GetPixelsUnsafe();
-
-            // Manual math based on the expected format
-            var sourceSize = (int)frame.Width * (int)frame.Height * (frame.HasAlpha ? 4 : 3);
-            var destinationSize = lockedBitmap.RowBytes * target.PixelSize.Height;
-
-            if (sourceSize != destinationSize)
-            {
-                // We need to fall back on line-by-line copy
-                PerformRowByRowCopy(lockedBitmap, frame);
-                return;
-            }
-
-            var source = sourcePixels.GetAreaPointer(0, 0, frame.Width, frame.Height);
-
-            Buffer.MemoryCopy(source.ToPointer(), lockedBitmap.Address.ToPointer(), destinationSize, sourceSize);
-        }
-
-        // Notify the control to redraw
-        // (If bound to the 'Source' property in the control above, it happens automatically)
+        using var lockedBitmap = target.Lock();
+        CopyFramePixels(lockedBitmap, frame, allowContiguousCopy: true);
     }
 
     public static unsafe void UpdateFrame(MagickImage frame, IntPtr sourcePtr, uint stride)
@@ -265,7 +245,7 @@ public class CustomImageControl : Control, IBrushPreviewTarget
     public static void UpdateFrameRowByRow(WriteableBitmap target, MagickImage frame)
     {
         using var lockedBitmap = target.Lock();
-        PerformRowByRowCopy(lockedBitmap, frame);
+        CopyFramePixels(lockedBitmap, frame, allowContiguousCopy: false);
     }
 
     public static unsafe void ReadBitmapPixel(ILockedFramebuffer lockedBitMap, int x, int y, out byte r, out byte g,
@@ -296,34 +276,6 @@ public class CustomImageControl : Control, IBrushPreviewTarget
         a = alpha ? ptr[3] : (byte)255;
     }
 
-    private static unsafe void PerformRowByRowCopy(ILockedFramebuffer lockedBitmap, MagickImage frame)
-    {
-        // Per row copy
-        int rows = lockedBitmap.Size.Height;
-
-        using var sourcePixels = frame.GetPixelsUnsafe();
-        var destinationSize = lockedBitmap.RowBytes;
-        var sourceSize = (int)frame.Width * (frame.HasAlpha ? 4 : 3);
-        if (sourceSize != destinationSize)
-        {
-            // Allow slight overshoot if the destination has padding
-            if (sourceSize > destinationSize || sourceSize < destinationSize - 15)
-                throw new Exception("Invalid bitmap size (logic error in copying)");
-        }
-
-        // We can get all source pixels as contiguous memory for efficiency outside the loop
-        var source = sourcePixels.GetAreaPointer(0, 0, frame.Width, frame.Height);
-
-        for (int i = 0; i < rows; ++i)
-        {
-            var sourceRow = source + sourceSize * i;
-
-            var targetPtr = lockedBitmap.Address + lockedBitmap.RowBytes * i;
-
-            Buffer.MemoryCopy(sourceRow.ToPointer(), targetPtr.ToPointer(), destinationSize, sourceSize);
-        }
-    }
-
     public IRenderHook? RenderHook
     {
         get;
@@ -338,63 +290,18 @@ public class CustomImageControl : Control, IBrushPreviewTarget
 
     public static WriteableBitmap CreateBitmap(MagickImage frame)
     {
-        MagickImage workingFrame = frame;
-        bool cloned = false;
-
-        // Ensure the image is in a format Avalonia can handle directly from the buffer.
-        // We expect TrueColor (RGB, 3 bytes) or TrueColorAlpha (RGBA, 4 bytes) with 8-bit depth.
-        // Grayscale, Palette, or 16-bit images need conversion.
-        if (frame.Depth != 8 ||
-            frame.ColorSpace != ColorSpace.sRGB ||
-            (frame.HasAlpha && frame.ColorType != ColorType.TrueColorAlpha) ||
-            (!frame.HasAlpha && frame.ColorType != ColorType.TrueColor))
-        {
-            workingFrame = (MagickImage)frame.Clone();
-            cloned = true;
-
-            if (workingFrame.Depth != 8)
-                workingFrame.Depth = 8;
-
-            if (workingFrame.ColorSpace != ColorSpace.sRGB)
-                workingFrame.ColorSpace = ColorSpace.sRGB;
-
-            if (workingFrame.HasAlpha)
-            {
-                if (workingFrame.ColorType != ColorType.TrueColorAlpha)
-                    workingFrame.ColorType = ColorType.TrueColorAlpha;
-            }
-            else
-            {
-                if (workingFrame.ColorType != ColorType.TrueColor)
-                    workingFrame.ColorType = ColorType.TrueColor;
-            }
-        }
-
+        var size = new PixelSize(checked((int)frame.Width), checked((int)frame.Height));
+        var format = frame.HasAlpha ? PixelFormats.Rgba8888 : PixelFormats.Rgb24;
+        var bitmap = new WriteableBitmap(size, new Vector(96, 96), format, AlphaFormat.Unpremul);
         try
         {
-            // The underlying ImageMagick buffer changes depending on if it has alpha or not
-            var avaloniaFormat = workingFrame.HasAlpha ? PixelFormats.Rgba8888 : PixelFormats.Rgb24;
-
-            // TODO: a proper DPI value?
-            var dpi = new Vector(96, 96);
-
-            // Pixel size should be the raw pixel size
-            var size = new PixelSize((int)workingFrame.Width, (int)workingFrame.Height);
-
-            using var sourcePixels = workingFrame.GetPixelsUnsafe();
-            var source = sourcePixels.GetAreaPointer(0, 0, workingFrame.Width, workingFrame.Height);
-
-            // And thus the size here depends on if there is alpha or not
-            int stride = (int)workingFrame.Width * (workingFrame.HasAlpha ? 4 : 3);
-
-            var bitmap = new WriteableBitmap(avaloniaFormat, AlphaFormat.Unpremul, source, size, dpi, stride);
-
+            UpdateFrame(bitmap, frame);
             return bitmap;
         }
-        finally
+        catch
         {
-            if (cloned)
-                workingFrame.Dispose();
+            bitmap.Dispose();
+            throw;
         }
     }
 
@@ -461,6 +368,61 @@ public class CustomImageControl : Control, IBrushPreviewTarget
         double imageY = (controlRelativeY - destRect.Y) / destRect.Height * sourceSize.Height;
 
         return new Point(imageX, imageY);
+    }
+
+    private static unsafe void CopyFramePixels(ILockedFramebuffer target, MagickImage frame, bool allowContiguousCopy)
+    {
+        bool hasAlpha = frame.HasAlpha;
+        var format = hasAlpha ? PixelFormats.Rgba8888 : PixelFormats.Rgb24;
+        var bytesPerPixel = hasAlpha ? 4 : 3;
+        if (target.Format != format || target.Size.Width != frame.Width || target.Size.Height != frame.Height)
+            throw new ArgumentException("The bitmap must match the frame dimensions and pixel format.", nameof(target));
+
+        var sourceStride = checked(target.Size.Width * bytesPerPixel);
+        var sourceLength = checked(sourceStride * target.Size.Height);
+        if (target.RowBytes < sourceStride)
+            throw new ArgumentException("The bitmap stride is too small for the frame.", nameof(target));
+
+        using var convertedFrame = frame.ColorSpace == ColorSpace.sRGB ? null : (MagickImage)frame.Clone();
+        if (convertedFrame != null)
+            convertedFrame.ColorSpace = ColorSpace.sRGB;
+
+        var sourceFrame = convertedFrame ?? frame;
+        using var pixels = sourceFrame.GetPixelsUnsafe();
+
+        // Magick.NET Q8 uses one byte per channel. Palette, grayscale, and auxiliary channels can change
+        // the layout of the native buffer, so check it before reading it as packed RGB or RGBA.
+        ReadOnlySpan<byte> source;
+        if (sourceFrame.ChannelCount == bytesPerPixel &&
+            pixels.GetChannelIndex(PixelChannel.Red) == 0 &&
+            pixels.GetChannelIndex(PixelChannel.Green) == 1 &&
+            pixels.GetChannelIndex(PixelChannel.Blue) == 2 &&
+            (!hasAlpha || pixels.GetChannelIndex(PixelChannel.Alpha) == 3))
+        {
+            var pointer = pixels.GetAreaPointer(0, 0, sourceFrame.Width, sourceFrame.Height);
+            if (pointer == IntPtr.Zero)
+                throw new InvalidOperationException("ImageMagick did not provide a pixel buffer.");
+
+            source = new ReadOnlySpan<byte>(pointer.ToPointer(), sourceLength);
+        }
+        else
+        {
+            source = pixels.ToByteArray(hasAlpha ? PixelMapping.RGBA : PixelMapping.RGB);
+            if (source.Length != sourceLength)
+                throw new InvalidOperationException("ImageMagick returned an unexpected pixel buffer size.");
+        }
+
+        if (allowContiguousCopy && target.RowBytes == sourceStride)
+        {
+            source.CopyTo(new Span<byte>(target.Address.ToPointer(), sourceLength));
+            return;
+        }
+
+        for (int row = 0; row < target.Size.Height; ++row)
+        {
+            var destination = new Span<byte>((byte*)target.Address + (long)row * target.RowBytes, sourceStride);
+            source.Slice(row * sourceStride, sourceStride).CopyTo(destination);
+        }
     }
 
     private void OnEffectiveViewportChanged(object? sender, EffectiveViewportChangedEventArgs e)
