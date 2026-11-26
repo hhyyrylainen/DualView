@@ -1,25 +1,31 @@
 using Backend.Services;
+using DualView.Shared.Services;
 
 namespace DualView.Server.Services;
 
-public sealed class ViewTracker : BackgroundService, IViewTracker
+public sealed class ViewTracker : IViewTracker
 {
     private static readonly TimeSpan FlushInterval = TimeSpan.FromMinutes(1);
-    private const int CollectionFlushIntervalInTicks = 3;
+    private const int CollectionFlushIntervalInRuns = 3;
 
     private readonly IServiceScopeFactory scopeFactory;
     private readonly TimeProvider timeProvider;
     private readonly ILogger<ViewTracker> logger;
     private readonly Lock pendingLock = new();
+    private readonly SemaphoreSlim flushLock = new(1, 1);
 
     private Dictionary<long, DateTime> pendingMediaViews = new();
     private Dictionary<long, DateTime> pendingCollectionViews = new();
+    private int runsSinceCollectionFlush;
 
-    public ViewTracker(IServiceScopeFactory scopeFactory, TimeProvider timeProvider, ILogger<ViewTracker> logger)
+    public ViewTracker(IServiceScopeFactory scopeFactory, TimeProvider timeProvider, ILogger<ViewTracker> logger,
+        IBackgroundJobs backgroundJobs)
     {
         this.scopeFactory = scopeFactory;
         this.timeProvider = timeProvider;
         this.logger = logger;
+
+        backgroundJobs.Schedule(FlushScheduledViewsAsync, FlushInterval, FlushInterval);
     }
 
     public void TrackMediaView(long mediaId)
@@ -36,29 +42,34 @@ public sealed class ViewTracker : BackgroundService, IViewTracker
             KeepLatestView(pendingCollectionViews, collectionId, viewedAt);
     }
 
-    public override async Task StopAsync(CancellationToken cancellationToken)
+    internal Task FlushPendingViewsAsync(CancellationToken cancellationToken)
     {
-        await base.StopAsync(cancellationToken);
-        if (!cancellationToken.IsCancellationRequested)
-            await FlushAsync(true, cancellationToken);
+        return FlushAsync(true, cancellationToken);
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    private Task FlushScheduledViewsAsync(CancellationToken cancellationToken)
     {
-        using var timer = new PeriodicTimer(FlushInterval, timeProvider);
-        var ticksSinceCollectionFlush = 0;
+        var flushCollections = ++runsSinceCollectionFlush == CollectionFlushIntervalInRuns;
+        if (flushCollections)
+            runsSinceCollectionFlush = 0;
 
-        while (await timer.WaitForNextTickAsync(stoppingToken))
-        {
-            var flushCollections = ++ticksSinceCollectionFlush == CollectionFlushIntervalInTicks;
-            if (flushCollections)
-                ticksSinceCollectionFlush = 0;
-
-            await FlushAsync(flushCollections, stoppingToken);
-        }
+        return FlushAsync(flushCollections, cancellationToken);
     }
 
     private async Task FlushAsync(bool flushCollections, CancellationToken cancellationToken)
+    {
+        await flushLock.WaitAsync(cancellationToken);
+        try
+        {
+            await SavePendingViewsAsync(flushCollections, cancellationToken);
+        }
+        finally
+        {
+            flushLock.Release();
+        }
+    }
+
+    private async Task SavePendingViewsAsync(bool flushCollections, CancellationToken cancellationToken)
     {
         Dictionary<long, DateTime> mediaViews;
         Dictionary<long, DateTime> collectionViews = new();

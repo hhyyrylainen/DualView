@@ -130,7 +130,8 @@ builder.Services.AddSingleton<ClientViewActivationService>();
 builder.Services.AddSingleton<IClientViewActivationService>(sp =>
     sp.GetRequiredService<ClientViewActivationService>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ClientViewActivationService>());
-builder.Services.AddSingleton<IViewTracker, ViewTracker>();
+builder.Services.AddSingleton<ViewTracker>();
+builder.Services.AddSingleton<IViewTracker>(sp => sp.GetRequiredService<ViewTracker>());
 
 // Register data folder service
 builder.Services.AddSingleton<IDataFolderService>(dataFolderService);
@@ -296,6 +297,22 @@ var remoteDownloadService = app.Services.GetRequiredService<IRemoteDownloadServi
 var remoteGalleryScannerService = app.Services.GetRequiredService<IRemoteGalleryScannerService>();
 // Make sure some (optional services) are started so that info is available (almost) immediately
 var maintenanceJobs = app.Services.GetRequiredService<IMaintenanceService>();
+
+var viewTracker = app.Services.GetRequiredService<ViewTracker>();
+
+// Flush views after the server has finished handling requests and before its services are disposed.
+lifetime.ApplicationStopped.Register(() =>
+{
+    using var flushTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+    try
+    {
+        viewTracker.FlushPendingViewsAsync(flushTimeout.Token).GetAwaiter().GetResult();
+    }
+    catch (OperationCanceledException) when (flushTimeout.IsCancellationRequested)
+    {
+        logger.LogWarning("Timed out saving pending view timestamps during shutdown");
+    }
+});
 
 backgroundJobs.Start();
 remoteDownloadService.Start();
