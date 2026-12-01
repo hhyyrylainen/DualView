@@ -676,6 +676,12 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
         return await HttpClient.GetFromJsonAsync<List<string>>($"api/v1/tag/{tagId}/alias") ?? new List<string>();
     }
 
+    public async Task<long?> GetTagIdByAliasAsync(string alias)
+    {
+        return await HttpClient.GetFromJsonAsync<long?>(
+            $"api/v1/tag/aliasOwner?alias={Uri.EscapeDataString(alias)}");
+    }
+
     public async Task<List<TagDTO>> GetTagImpliesAsync(long tagId)
     {
         return await HttpClient.GetFromJsonAsync<List<TagDTO>>($"api/v1/tag/{tagId}/imply") ?? new List<TagDTO>();

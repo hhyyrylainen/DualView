@@ -45,6 +45,12 @@ public class TagController : Controller
         return (await databaseService.GetTagByNameAsync(name))?.GetDTO();
     }
 
+    [HttpGet("aliasOwner")]
+    public async Task<IActionResult> GetAliasOwner([Required] [FromQuery] string alias)
+    {
+        return Json(await databaseService.GetTagIdByAliasAsync(alias));
+    }
+
     [HttpGet("parse")]
     public async Task<ActionResult<AppliedTagDTO?>> Parse([Required] [FromQuery] string tag)
     {

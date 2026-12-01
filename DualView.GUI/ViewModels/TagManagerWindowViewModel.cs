@@ -323,12 +323,13 @@ public class TagManagerWindowViewModel : ViewModelBase
         try
         {
             var impliedTagIds = await ParseImpliedTagIdsAsync(NewTagImplies);
+            var aliases = ParseAliases(NewTagAliases);
+            await EnsureAliasesAvailableAsync(aliases, null);
+
             var tagId = await databaseService.CreateTagAsync(NewTagName, NewTagCategory);
             await databaseService.UpdateTagAsync(tagId, NewTagName, NewTagDescription, NewTagCategory, null);
 
             // Handle aliases and implies
-            var aliases = NewTagAliases.Split('\n',
-                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             foreach (var alias in aliases)
             {
                 await databaseService.CreateTagAliasAsync(tagId, alias);
@@ -357,15 +358,13 @@ public class TagManagerWindowViewModel : ViewModelBase
             var newImpliedTagIds = await ParseImpliedTagIdsAsync(EditTagImplies);
             var currentAliases = await databaseService.GetTagAliasesAsync(SelectedTag.Id);
             var currentImplies = await databaseService.GetTagImpliesAsync(SelectedTag.Id);
+            var newAliases = ParseAliases(EditTagAliases);
+            await EnsureAliasesAvailableAsync(newAliases.Where(a => !currentAliases.Contains(a)), SelectedTag.Id);
 
             await databaseService.UpdateTagAsync(SelectedTag.Id, EditTagName, EditTagDescription, EditTagCategory,
                 null);
 
             // Handle aliases diff
-            var newAliases = EditTagAliases
-                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(a => a.ToLowerInvariant()).Distinct().ToList();
-
             foreach (var alias in newAliases.Where(a => !currentAliases.Contains(a)))
             {
                 await databaseService.CreateTagAliasAsync(SelectedTag.Id, alias);
@@ -530,6 +529,33 @@ public class TagManagerWindowViewModel : ViewModelBase
         NewTagCategory = TagCategory.DescribeCharacterObject;
         NewTagAliases = "";
         NewTagImplies = "";
+    }
+
+    private static List<string> ParseAliases(string text)
+    {
+        return text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(a => a.ToLowerInvariant()).Distinct().ToList();
+    }
+
+    /// <summary>
+    ///   Checks that none of the given aliases are already used by another tag, so that problems are detected before
+    ///   any changes are made to the database.
+    /// </summary>
+    /// <param name="aliases">Normalized aliases to check</param>
+    /// <param name="ownerTagId">The tag the aliases are for, or null if the tag doesn't exist yet</param>
+    /// <exception cref="ArgumentException">If an alias is already in use</exception>
+    private async Task EnsureAliasesAvailableAsync(IEnumerable<string> aliases, long? ownerTagId)
+    {
+        foreach (var alias in aliases)
+        {
+            var existingTagId = await databaseService!.GetTagIdByAliasAsync(alias);
+            if (existingTagId == null || existingTagId == ownerTagId)
+                continue;
+
+            var existingTag = await databaseService.GetTagAsync(existingTagId.Value);
+            var existingName = existingTag?.Name ?? $"ID {existingTagId}";
+            throw new ArgumentException($"Alias '{alias}' is already used by tag '{existingName}'.");
+        }
     }
 
     private async Task<List<long>> ParseImpliedTagIdsAsync(string text)

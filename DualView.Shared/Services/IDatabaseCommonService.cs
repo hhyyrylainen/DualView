@@ -88,6 +88,14 @@ public interface IDatabaseCommonService
     public Task DeleteTagModifierAsync(long id);
 
     public Task<List<string>> GetTagAliasesAsync(long tagId);
+
+    /// <summary>
+    ///   Finds the tag that an alias is assigned to
+    /// </summary>
+    /// <param name="alias">The alias to look up (case-insensitive)</param>
+    /// <returns>The ID of the tag owning the alias or null if the alias is not in use</returns>
+    public Task<long?> GetTagIdByAliasAsync(string alias);
+
     public Task<List<TagDTO>> GetTagImpliesAsync(long tagId);
 
     public Task CreateTagAliasAsync(long tagId, string alias);

@@ -175,6 +175,19 @@ public class TagDatabaseTests
     }
 
     [Fact]
+    public async Task GetTagIdByAlias_FindsOwnerCaseInsensitively()
+    {
+        await using var context = CreateDbContext();
+        var service = new DatabaseService(logger, context, updateNotifier,
+            appEvents, dataFolderService, mediaProcessingService);
+        var tagId = await service.CreateTagAsync("owner tag", TagCategory.DescribeCharacterObject);
+        await service.CreateTagAliasAsync(tagId, "used alias");
+
+        Assert.Equal(tagId, await service.GetTagIdByAliasAsync("Used Alias"));
+        Assert.Null(await service.GetTagIdByAliasAsync("unused alias"));
+    }
+
+    [Fact]
     public async Task ParsedAppliedTags_AreSharedAndRenderCompleteText()
     {
         await using var context = SqliteTestHelpers.CreateContext(seed: true);

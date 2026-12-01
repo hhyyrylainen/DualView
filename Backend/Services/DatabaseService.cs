@@ -2368,6 +2368,15 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
             .ToListAsync();
     }
 
+    public async Task<long?> GetTagIdByAliasAsync(string alias)
+    {
+        alias = alias.Trim().ToLowerInvariant();
+        return await dbContext.TagAliases.IgnoreQueryFilters()
+            .Where(a => a.Name == alias)
+            .Select(a => (long?)a.TagId)
+            .FirstOrDefaultAsync();
+    }
+
     public async Task<List<TagDTO>> GetTagImpliesAsync(long tagId)
     {
         return await dbContext.TagImplies
