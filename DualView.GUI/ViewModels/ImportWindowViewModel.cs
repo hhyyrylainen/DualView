@@ -189,6 +189,16 @@ public class ImportWindowViewModel : ViewModelBase, IDisposable
     {
         if (databaseService == null)
             return;
+
+        var proceed = windowService == null || await windowService.ShowConfirmationWindow(
+            "Reset ignored tags?",
+            "This will permanently clear ALL ignored tags, causing every previously ignored tag to be detected " +
+            "as missing again. This cannot be undone. Continue?",
+            true) == true;
+
+        if (!proceed)
+            return;
+
         await databaseService.ClearIgnoredTagsAsync();
         await ReloadMissingTagsAsync();
     }
