@@ -105,6 +105,11 @@
             <Grid Grid.Row="1" IsVisible="{Binding MissingTagsTabSelected}" RowDefinitions="Auto,*" Margin="12"
                   Container.Name="MissingTagsContainer" Container.Sizing="Width">
                 <Grid.Styles>
+                    <Style Selector="StackPanel.quickTagButtons">
+                        <Setter Property="Orientation" Value="Horizontal" />
+                        <Setter Property="Spacing" Value="8" />
+                        <Setter Property="Margin" Value="8,0,32,0" />
+                    </Style>
                     <!-- Hide the quick create buttons when there isn't enough space to show them with the tag -->
                     <ContainerQuery Name="MissingTagsContainer" Query="max-width:750">
                         <Style Selector="StackPanel.quickTagButtons">
@@ -123,10 +128,17 @@
                 <ListBox Grid.Row="1" ItemsSource="{Binding MissingTags}">
                     <ListBox.ItemTemplate>
                         <DataTemplate DataType="{x:Type vm:MissingTagViewModel}">
-                            <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,4">
-                                <TextBlock Text="{Binding Tag}" VerticalAlignment="Center" />
-                                <Button Grid.Column="1" Content="Ignore" Command="{Binding Ignore}" Margin="8,0" />
-                                <Button Grid.Column="2" Content="Create" Command="{Binding Create}" />
+                            <Grid ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,4">
+                                <TextBlock Text="{Binding Tag}" VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" />
+                                <StackPanel Grid.Column="1" Classes="quickTagButtons">
+                                    <Button Content="Create as artist" Command="{Binding CreateAsArtist}"
+                                            ToolTip.Tip="Create a meta tag with &quot;artist&quot; as the description" />
+                                    <Button Content="Create as character" Command="{Binding CreateAsCharacter}"
+                                            ToolTip.Tip="Create a character tag from &quot;name (series)&quot; that implies the series tag" />
+                                </StackPanel>
+                                <Button Grid.Column="2" Content="Ignore" Command="{Binding Ignore}" Margin="8,0" />
+                                <Button Grid.Column="3" Content="Create" Command="{Binding Create}" />
                             </Grid>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
