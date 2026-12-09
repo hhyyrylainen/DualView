@@ -93,6 +93,88 @@ public sealed class MissingTagService : IMissingTagService, IDisposable
         await NotifyChangedAsync();
     }
 
+    public async Task QuickCreateTagAsync(string tag, QuickTagType type)
+    {
+        tag = tag.Trim();
+        if (tag.Length == 0)
+            throw new ArgumentException("Tag name is empty");
+
+        using var scope = scopeFactory.CreateScope();
+        var database = scope.ServiceProvider.GetRequiredService<IDatabaseService>();
+
+        switch (type)
+        {
+            case QuickTagType.Artist:
+                await database.CreateTagWithDetailsAsync(tag, TagCategory.Meta, "artist", []);
+                break;
+            case QuickTagType.Character:
+            {
+                var seriesName = ParseCharacterSeriesName(tag);
+                var series = await database.GetTagByNameOrAliasAsync(seriesName) ??
+                    throw new ArgumentException(
+                        $"Cannot create character '{tag}' as the tag it should imply ('{seriesName}') does not exist");
+
+                await database.CreateTagWithDetailsAsync(tag, TagCategory.CharacterPerson, null, [series.Id]);
+                break;
+            }
+
+            default:
+                throw new ArgumentException($"Unknown quick tag type: {type}");
+        }
+
+        // Created tags are applied to (and removed from) the missing entries through the tag created event
+        logger.LogInformation("Quick created tag '{Tag}' as {Type}", tag, type);
+    }
+
+    /// <summary>
+    ///   Gets the series name from a character tag in the format "name (series)". Nested parentheses inside the
+    ///   series part are allowed, for example "name (series (2010))" gives "series (2010)".
+    /// </summary>
+    /// <exception cref="ArgumentException">If the tag is not in the expected format</exception>
+    public static string ParseCharacterSeriesName(string tag)
+    {
+        tag = tag.Trim();
+        if (!tag.EndsWith(')'))
+        {
+            throw new ArgumentException(
+                $"Character tag '{tag}' must end with the series it belongs to in parentheses, for example: " +
+                "\"name (series)\"");
+        }
+
+        var depth = 0;
+        var openIndex = -1;
+        for (var i = tag.Length - 1; i >= 0; --i)
+        {
+            if (tag[i] == ')')
+            {
+                ++depth;
+            }
+            else if (tag[i] == '(')
+            {
+                --depth;
+                if (depth == 0)
+                {
+                    openIndex = i;
+                    break;
+                }
+            }
+        }
+
+        if (openIndex < 0)
+            throw new ArgumentException($"Character tag '{tag}' has unbalanced parentheses");
+
+        var characterName = tag[..openIndex].Trim();
+        var seriesName = tag[(openIndex + 1)..^1].Trim();
+
+        if (characterName.Length == 0)
+            throw new ArgumentException($"Character tag '{tag}' is missing the character name before the parentheses");
+
+        if (seriesName.Length == 0)
+            throw new ArgumentException($"Character tag '{tag}' has an empty series name in the parentheses");
+
+        return seriesName;
+    }
+
     public void Dispose()
     {
         appEvents.TagCreated -= OnTagCreated;

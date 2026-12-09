@@ -37,3 +37,12 @@ public class MergeTagRequest
     [Required]
     public long TargetTagId { get; set; }
 }
+
+public class QuickCreateTagRequest
+{
+    [Required]
+    public string Tag { get; set; } = "";
+
+    [Required]
+    public QuickTagType Type { get; set; }
+}

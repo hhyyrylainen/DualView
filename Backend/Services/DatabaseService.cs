@@ -2183,6 +2183,39 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
         return tag.Id;
     }
 
+    public async Task<long> CreateTagWithDetailsAsync(string name, TagCategory category, string? description,
+        IReadOnlyCollection<long> impliedTagIds)
+    {
+        var tag = new Tag(NormalizeTagText(name), category)
+        {
+            Description = description,
+        };
+
+        // Deleted tags still reserve their name in the unique index
+        if (await dbContext.Tags.IgnoreQueryFilters().AnyAsync(existing => existing.Name == tag.Name))
+            throw new InvalidOperationException($"A tag with the name '{tag.Name}' already exists");
+
+        if (await dbContext.TagAliases.IgnoreQueryFilters().AnyAsync(alias => alias.Name == tag.Name))
+            throw new InvalidOperationException($"A tag alias with the name '{tag.Name}' already exists");
+
+        foreach (var impliedTagId in impliedTagIds.Distinct())
+        {
+            if (!await dbContext.Tags.AnyAsync(existing => existing.Id == impliedTagId))
+                throw new ArgumentException($"Implied tag {impliedTagId} does not exist");
+
+            // The primary tag ID is filled in by EF once the new tag gets its ID
+            tag.Implies.Add(new TagImply(0, impliedTagId));
+        }
+
+        await dbContext.Tags.AddAsync(tag);
+        await SaveAsync();
+        await updateNotifier.NotifyTagsUpdated();
+        appEvents.NotifyTagCreated(tag.Name, tag.Id);
+        logger.LogInformation("Created tag {TagId} '{TagName}' with {ImplyCount} implication(s)", tag.Id, tag.Name,
+            tag.Implies.Count);
+        return tag.Id;
+    }
+
     public async Task UpdateTagAsync(long id, string? name, string? description, TagCategory? category,
         long? exampleMediaId)
     {

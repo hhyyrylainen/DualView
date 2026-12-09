@@ -1,11 +1,11 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Encodings.Web;
-using System.Text.Json;
 using DualView.Shared.Models;
 using DualView.Shared.Models.DTO;
 using DualView.Shared.Models.Enums;
 using DualView.Shared.Requests;
+using static DualView.Shared.Utils.HttpResponseUtils;
 
 namespace DualView.Shared.Services;
 
@@ -935,41 +935,5 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     {
         var response = await HttpClient.PostAsync("api/v1/missingTag/resetIgnored", null);
         response.EnsureSuccessStatusCode();
-    }
-
-    private static async Task<string> ReadErrorDescriptionAsync(HttpResponseMessage response)
-    {
-        var responseBody = await response.Content.ReadAsStringAsync();
-        if (string.IsNullOrWhiteSpace(responseBody))
-            return $"Server returned {(int)response.StatusCode} {response.ReasonPhrase}.";
-
-        try
-        {
-            using var document = JsonDocument.Parse(responseBody);
-            var root = document.RootElement;
-            if (root.ValueKind == JsonValueKind.String)
-                return root.GetString() ?? responseBody;
-
-            if (root.TryGetProperty("detail", out var detail) && detail.ValueKind == JsonValueKind.String)
-                return detail.GetString() ?? responseBody;
-
-            if (root.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.String)
-                return title.GetString() ?? responseBody;
-        }
-        catch (JsonException)
-        {
-            // The response may be plain text or an HTML error page.
-        }
-
-        return responseBody;
-    }
-
-    private static async Task EnsureSuccessStatusCodeWithDescriptionAsync(HttpResponseMessage response)
-    {
-        if (response.IsSuccessStatusCode)
-            return;
-
-        var description = await ReadErrorDescriptionAsync(response);
-        throw new HttpRequestException(description, null, response.StatusCode);
     }
 }

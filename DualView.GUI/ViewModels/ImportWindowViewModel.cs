@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using Avalonia.Media;
 using DualView.GUI.Services;
 using DualView.Shared.Models.DTO;
+using DualView.Shared.Models.Enums;
 using DualView.Shared.Services;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
@@ -405,6 +406,25 @@ public class ImportWindowViewModel : ViewModelBase, IDisposable
             manager.BeginNewTag(tag);
     }
 
+    private async Task QuickCreateMissingTagAsync(string tag, QuickTagType type)
+    {
+        if (backendAPI == null)
+            return;
+
+        try
+        {
+            await backendAPI.QuickCreateMissingTag(tag, type);
+        }
+        catch (Exception e)
+        {
+            logger?.LogWarning(e, "Failed to quick create tag {Tag} as {Type}", tag, type);
+            windowService?.ShowErrorWindow($"Failed to create '{tag}' as {type.ToString().ToLowerInvariant()}", e);
+            return;
+        }
+
+        await ReloadMissingTagsAsync();
+    }
+
     private async Task SetTargetNewSectionAsync()
     {
         try
@@ -586,7 +606,7 @@ public class ImportWindowViewModel : ViewModelBase, IDisposable
         foreach (var missingTag in groupedMissingTags)
         {
             MissingTags.Add(new MissingTagViewModel(missingTag.Tag, missingTag.Count,
-                IgnoreMissingTagAsync, CreateMissingTag));
+                IgnoreMissingTagAsync, CreateMissingTag, QuickCreateMissingTagAsync));
         }
 
         OnPropertyChanged(nameof(MissingTagsHeader));
@@ -703,9 +723,11 @@ public sealed class MissingTagViewModel
 {
     private readonly Func<string, Task> ignore;
     private readonly Action<string> create;
+    private readonly Func<string, QuickTagType, Task> quickCreate;
     private readonly string originalTag;
 
-    public MissingTagViewModel(MissingTagDTO tag, int count, Func<string, Task> ignore, Action<string> create)
+    public MissingTagViewModel(MissingTagDTO tag, int count, Func<string, Task> ignore, Action<string> create,
+        Func<string, QuickTagType, Task> quickCreate)
     {
         originalTag = tag.Tag;
         Tag = count > 1 ? $"{tag.Tag} ({count})" : tag.Tag;
@@ -713,6 +735,7 @@ public sealed class MissingTagViewModel
         TargetId = tag.TargetId;
         this.ignore = ignore;
         this.create = create;
+        this.quickCreate = quickCreate;
     }
 
     public string Tag { get; }
@@ -722,4 +745,8 @@ public sealed class MissingTagViewModel
     public void Ignore() => _ = ignore(originalTag);
 
     public void Create() => create(originalTag);
+
+    public void CreateAsArtist() => _ = quickCreate(originalTag, QuickTagType.Artist);
+
+    public void CreateAsCharacter() => _ = quickCreate(originalTag, QuickTagType.Character);
 }

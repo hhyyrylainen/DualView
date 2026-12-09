@@ -74,4 +74,72 @@ public class MissingTagServiceTests
         await database.Received(1)
             .AddParsedAppliedTagsToMediaAsync(Arg.Any<List<long>>(), Arg.Any<List<AppliedTagDTO>>());
     }
+
+    [Theory]
+    [InlineData("alice (alice in wonderland)", "alice in wonderland")]
+    [InlineData("  alice  ( alice in wonderland )  ", "alice in wonderland")]
+    [InlineData("alice (alice in wonderland (2010))", "alice in wonderland (2010)")]
+    [InlineData("alice (cosplay) (alice in wonderland)", "alice in wonderland")]
+    public void ParseCharacterSeriesName_ReturnsSeries(string tag, string expectedSeries)
+    {
+        Assert.Equal(expectedSeries, MissingTagService.ParseCharacterSeriesName(tag));
+    }
+
+    [Theory]
+    [InlineData("alice")]
+    [InlineData("alice (alice in wonderland")]
+    [InlineData("alice alice in wonderland)")]
+    [InlineData("(alice in wonderland)")]
+    [InlineData("alice ()")]
+    [InlineData("alice (  )")]
+    public void ParseCharacterSeriesName_RejectsInvalidFormat(string tag)
+    {
+        Assert.Throws<ArgumentException>(() => MissingTagService.ParseCharacterSeriesName(tag));
+    }
+
+    [Fact]
+    public async Task QuickCreateArtist_CreatesMetaTagWithArtistDescription()
+    {
+        var database = Substitute.For<IDatabaseService>();
+        using var provider = new ServiceCollection().AddSingleton(database).BuildServiceProvider();
+        using var service = new MissingTagService(provider.GetRequiredService<IServiceScopeFactory>(),
+            Substitute.For<IAppEvents>(), Substitute.For<ILogger<MissingTagService>>());
+
+        await service.QuickCreateTagAsync("some artist", QuickTagType.Artist);
+
+        await database.Received(1).CreateTagWithDetailsAsync("some artist", TagCategory.Meta, "artist",
+            Arg.Is<IReadOnlyCollection<long>>(ids => ids.Count == 0));
+    }
+
+    [Fact]
+    public async Task QuickCreateCharacter_ImpliesSeriesTag()
+    {
+        var database = Substitute.For<IDatabaseService>();
+        database.GetTagByNameOrAliasAsync("alice in wonderland").Returns(Task.FromResult<Tag?>(
+            new Tag("alice in wonderland", TagCategory.SeriesUniverse) { Id = 42 }));
+        using var provider = new ServiceCollection().AddSingleton(database).BuildServiceProvider();
+        using var service = new MissingTagService(provider.GetRequiredService<IServiceScopeFactory>(),
+            Substitute.For<IAppEvents>(), Substitute.For<ILogger<MissingTagService>>());
+
+        await service.QuickCreateTagAsync("alice (alice in wonderland)", QuickTagType.Character);
+
+        await database.Received(1).CreateTagWithDetailsAsync("alice (alice in wonderland)",
+            TagCategory.CharacterPerson, null, Arg.Is<IReadOnlyCollection<long>>(ids => ids.Single() == 42));
+    }
+
+    [Fact]
+    public async Task QuickCreateCharacter_FailsWhenSeriesIsMissing()
+    {
+        var database = Substitute.For<IDatabaseService>();
+        database.GetTagByNameOrAliasAsync(Arg.Any<string>()).Returns(Task.FromResult<Tag?>(null));
+        using var provider = new ServiceCollection().AddSingleton(database).BuildServiceProvider();
+        using var service = new MissingTagService(provider.GetRequiredService<IServiceScopeFactory>(),
+            Substitute.For<IAppEvents>(), Substitute.For<ILogger<MissingTagService>>());
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.QuickCreateTagAsync("alice (alice in wonderland)", QuickTagType.Character));
+
+        await database.DidNotReceiveWithAnyArgs()
+            .CreateTagWithDetailsAsync(null!, default, null, null!);
+    }
 }

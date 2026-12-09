@@ -41,6 +41,45 @@ public class TagDatabaseTests
     }
 
     [Fact]
+    public async Task CreateTagWithDetails_SavesDescriptionAndImplies()
+    {
+        using var context = CreateDbContext();
+        var service = new DatabaseService(logger, context, updateNotifier,
+            appEvents, dataFolderService, mediaProcessingService);
+        var seriesId = await service.CreateTagAsync("alice in wonderland", TagCategory.SeriesUniverse);
+
+        var tagId = await service.CreateTagWithDetailsAsync("Alice (Alice in Wonderland)",
+            TagCategory.CharacterPerson, "a description", [seriesId]);
+
+        var tag = await context.Tags.FindAsync(tagId);
+        Assert.NotNull(tag);
+        Assert.Equal("alice (alice in wonderland)", tag.Name);
+        Assert.Equal("a description", tag.Description);
+        Assert.Equal(TagCategory.CharacterPerson, tag.Category);
+        var implies = await service.GetTagImpliesAsync(tagId);
+        Assert.Equal(seriesId, Assert.Single(implies).Id);
+        appEvents.Received(1).NotifyTagCreated("alice (alice in wonderland)", tagId);
+    }
+
+    [Fact]
+    public async Task CreateTagWithDetails_RejectsConflicts()
+    {
+        using var context = CreateDbContext();
+        var service = new DatabaseService(logger, context, updateNotifier,
+            appEvents, dataFolderService, mediaProcessingService);
+        var existingId = await service.CreateTagAsync("existing", TagCategory.Meta);
+        await service.CreateTagAliasAsync(existingId, "existing alias");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateTagWithDetailsAsync("existing", TagCategory.Meta, "artist", []));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateTagWithDetailsAsync("existing alias", TagCategory.Meta, "artist", []));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.CreateTagWithDetailsAsync("new tag", TagCategory.CharacterPerson, null, [existingId + 100]));
+        Assert.Null(await service.GetTagByNameAsync("new tag"));
+    }
+
+    [Fact]
     public async Task CreateAndUpdateTag_DisallowCommas()
     {
         using var context = CreateDbContext();

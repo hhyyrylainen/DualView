@@ -1,6 +1,9 @@
 using System.Net.Http.Json;
 using DualView.Shared.Models;
 using DualView.Shared.Models.DTO;
+using DualView.Shared.Models.Enums;
+using DualView.Shared.Requests;
+using DualView.Shared.Utils;
 
 namespace DualView.Shared.Services;
 
@@ -89,6 +92,17 @@ public class HttpBackendAPI : IBackendAPI
     {
         var response = await HttpClient.PostAsync("api/v1/missingTag/clearCurrent", null);
         response.EnsureSuccessStatusCode();
+    }
+
+    public async Task QuickCreateMissingTag(string tag, QuickTagType type)
+    {
+        using var response = await HttpClient.PostAsJsonAsync("api/v1/missingTag/quickCreate",
+            new QuickCreateTagRequest
+            {
+                Tag = tag,
+                Type = type,
+            });
+        await HttpResponseUtils.EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<IReadOnlyList<RemoteScanEventDTO>> GetRemoteScanEvents()

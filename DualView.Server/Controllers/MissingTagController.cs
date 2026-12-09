@@ -1,5 +1,6 @@
 using Backend.Services;
 using DualView.Shared.Models.DTO;
+using DualView.Shared.Requests;
 using Microsoft.AspNetCore.Mvc;
 
 namespace DualView.Server.Controllers;
@@ -39,6 +40,25 @@ public class MissingTagController : Controller
     public async Task<IActionResult> ResetIgnored()
     {
         await missingTagService.ResetIgnoredTagsAsync();
+        return Ok();
+    }
+
+    [HttpPost("quickCreate")]
+    public async Task<IActionResult> QuickCreate([FromBody] QuickCreateTagRequest request)
+    {
+        try
+        {
+            await missingTagService.QuickCreateTagAsync(request.Tag, request.Type);
+        }
+        catch (ArgumentException e)
+        {
+            return BadRequest(e.Message);
+        }
+        catch (InvalidOperationException e)
+        {
+            return Conflict(e.Message);
+        }
+
         return Ok();
     }
 

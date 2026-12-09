@@ -1,5 +1,6 @@
 using DualView.Shared.Models;
 using DualView.Shared.Models.DTO;
+using DualView.Shared.Models.Enums;
 
 namespace DualView.Shared.Services;
 
@@ -24,6 +25,13 @@ public interface IBackendAPI
     public Task<bool> ResumeOperation(long operationId);
     public Task<bool> CancelOperation(long operationId);
     public Task ClearCurrentMissingTagDetections();
+
+    /// <summary>
+    ///   Creates a new tag from a missing tag name without needing any extra input. Throws with a description of
+    ///   the problem if the name is not valid for the type or the tag cannot be created.
+    /// </summary>
+    public Task QuickCreateMissingTag(string tag, QuickTagType type);
+
     public Task<IReadOnlyList<RemoteScanEventDTO>> GetRemoteScanEvents();
     public Task ClearRemoteScanEvents();
     public Task PauseScannedCollectionAsync(long id);

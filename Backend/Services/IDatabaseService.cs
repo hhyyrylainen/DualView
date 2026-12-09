@@ -124,6 +124,14 @@ public interface IDatabaseService : IDatabaseCommonService, IDisposable
     public Task<List<Tag>> GetTagsAsync();
     public Task<Tag?> GetTagAsync(long id);
     public Task<Tag?> GetTagByNameAsync(string name);
+
+    /// <summary>
+    ///   Creates a tag along with its description and implications in a single save so that the tag is never
+    ///   visible in a partially created state. Throws if the name conflicts with an existing tag or alias.
+    /// </summary>
+    public Task<long> CreateTagWithDetailsAsync(string name, TagCategory category, string? description,
+        IReadOnlyCollection<long> impliedTagIds);
+
     public Task<List<TagModifier>> GetTagModifiersAsync();
     public Task<TagModifier?> GetTagModifierAsync(long id);
     public Task<TagModifier?> GetTagModifierByNameAsync(string name);
