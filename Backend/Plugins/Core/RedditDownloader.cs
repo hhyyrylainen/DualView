@@ -33,7 +33,7 @@ public class RedditDownloader : IRemoteDownloadPlugin
         TimeSpan.FromSeconds(1));
 
     private Regex RedditHostedImageRegex { get; } = new(
-        @"https:\/\/i\.redd\.it\/.+\.\w+", RegexOptions.Compiled,
+        @"https:\/\/i\.redd\.it\/[\w\-\/]+\.\w+", RegexOptions.Compiled,
         TimeSpan.FromSeconds(1));
 
     private Regex SmallPreviewRegex { get; } = new(
