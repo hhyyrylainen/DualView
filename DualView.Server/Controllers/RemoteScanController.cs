@@ -1,5 +1,6 @@
 using Backend.Services;
 using DualView.Shared.Models.DTO;
+using DualView.Shared.Requests;
 using Microsoft.AspNetCore.Mvc;
 
 namespace DualView.Server.Controllers;
@@ -27,7 +28,16 @@ public class RemoteScanController : Controller
             ReferrerUrl = scanEvent.ReferrerUrl,
             Detail = scanEvent.Detail,
             Attempt = scanEvent.Attempt,
+            Acknowledged = scanEvent.Acknowledged,
         }).ToList();
+    }
+
+    [HttpPost("events/acknowledge")]
+    public async Task<IActionResult> AcknowledgeEvents([FromBody] AcknowledgeRemoteScanEventsRequest request,
+        CancellationToken cancellationToken)
+    {
+        await remoteScanService.AcknowledgeEventsAsync(request.MainUrl, request.ReferrerUrl, cancellationToken);
+        return Ok();
     }
 
     [HttpPost("events/clear")]

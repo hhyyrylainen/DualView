@@ -135,7 +135,13 @@ public class EntityUpdateNotifier : IEntityUpdateNotifier
             ReferrerUrl = scanEvent.ReferrerUrl,
             Detail = scanEvent.Detail,
             Attempt = scanEvent.Attempt,
+            Acknowledged = scanEvent.Acknowledged,
         });
+    }
+
+    public async Task NotifyRemoteScanEventsAcknowledged(string? mainUrl, string? referrerUrl)
+    {
+        await hubContext.Clients.All.RemoteScanEventsAcknowledged(mainUrl, referrerUrl);
     }
 
     public async Task NotifyScannedCollectionUpdated(long id)

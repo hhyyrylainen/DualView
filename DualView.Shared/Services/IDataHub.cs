@@ -31,5 +31,6 @@ public interface IDataHub
     public Task MissingTagsUpdated();
 
     public Task RemoteScanEventRecorded(RemoteScanEventDTO scanEvent);
+    public Task RemoteScanEventsAcknowledged(string? mainUrl, string? referrerUrl);
     public Task ScannedCollectionUpdated(long id);
 }

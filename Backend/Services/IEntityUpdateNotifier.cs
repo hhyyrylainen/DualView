@@ -29,5 +29,6 @@ public interface IEntityUpdateNotifier
     public Task NotifyMissingTagsUpdated();
 
     public Task NotifyRemoteScanEvent(RemoteScanEvent scanEvent);
+    public Task NotifyRemoteScanEventsAcknowledged(string? mainUrl, string? referrerUrl);
     public Task NotifyScannedCollectionUpdated(long id);
 }

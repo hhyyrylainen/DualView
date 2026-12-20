@@ -49,6 +49,13 @@ public interface IRemoteScanService
     public Task<IReadOnlyList<RemoteScanEvent>> GetEventsAsync(CancellationToken cancellationToken);
 
     /// <summary>
+    ///   Marks all currently recorded events with the given URLs as acknowledged and notifies clients about it.
+    /// </summary>
+    /// <returns>The number of events that were newly acknowledged</returns>
+    public Task<int> AcknowledgeEventsAsync(string? mainUrl, string? referrerUrl,
+        CancellationToken cancellationToken);
+
+    /// <summary>
     ///   Clears all recorded events.
     /// </summary>
     public Task ClearEventsAsync(CancellationToken cancellationToken);

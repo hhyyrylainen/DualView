@@ -34,6 +34,12 @@ public interface IBackendAPI
 
     public Task<IReadOnlyList<RemoteScanEventDTO>> GetRemoteScanEvents();
     public Task ClearRemoteScanEvents();
+
+    /// <summary>
+    ///   Acknowledges all remote scan events with the given URLs on the server
+    /// </summary>
+    public Task AcknowledgeRemoteScanEvents(string? mainUrl, string? referrerUrl);
+
     public Task PauseScannedCollectionAsync(long id);
     public Task ResumeScannedCollectionAsync(long id, bool skipCurrent = false);
     public Task DeleteScannedCollectionAsync(long id);

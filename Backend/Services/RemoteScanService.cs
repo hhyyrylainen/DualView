@@ -262,6 +262,38 @@ public sealed class RemoteScanService : IRemoteScanService, IRemoteDownloadProvi
         }
     }
 
+    public async Task<int> AcknowledgeEventsAsync(string? mainUrl, string? referrerUrl,
+        CancellationToken cancellationToken)
+    {
+        var acknowledgedCount = 0;
+
+        await eventLock.WaitAsync(cancellationToken);
+        try
+        {
+            foreach (var scanEvent in events)
+            {
+                if (scanEvent.Acknowledged || scanEvent.ImageUrl != mainUrl || scanEvent.ReferrerUrl != referrerUrl)
+                    continue;
+
+                scanEvent.Acknowledged = true;
+                ++acknowledgedCount;
+            }
+        }
+        finally
+        {
+            eventLock.Release();
+        }
+
+        if (acknowledgedCount > 0)
+        {
+            using var scope = serviceScopeFactory.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<IEntityUpdateNotifier>()
+                .NotifyRemoteScanEventsAcknowledged(mainUrl, referrerUrl);
+        }
+
+        return acknowledgedCount;
+    }
+
     public async Task ClearEventsAsync(CancellationToken cancellationToken)
     {
         await eventLock.WaitAsync(cancellationToken);

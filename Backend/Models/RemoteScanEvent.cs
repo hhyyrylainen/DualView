@@ -34,4 +34,9 @@ public sealed class RemoteScanEvent
     ///   Gets the retry attempt associated with the event.
     /// </summary>
     public int? Attempt { get; init; }
+
+    /// <summary>
+    ///   True when a user has acknowledged this event (only relevant for warnings and errors)
+    /// </summary>
+    public bool Acknowledged { get; set; }
 }

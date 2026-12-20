@@ -70,6 +70,7 @@ public class ImportWindowViewModel : ViewModelBase, IDisposable
         signalRService.OnMissingTagsUpdated += OnMissingTagsUpdated;
         signalRService.OnConnectionStatusChanged += OnConnectionStatusChanged;
         signalRService.OnRemoteScanEventRecorded += OnRemoteScanEventRecorded;
+        signalRService.OnRemoteScanEventsAcknowledged += OnRemoteScanEventsAcknowledged;
         signalRService.OnScannedCollectionUpdated += OnScannedCollectionUpdated;
 
         _ = ReloadAsync();
@@ -380,6 +381,7 @@ public class ImportWindowViewModel : ViewModelBase, IDisposable
         signalRService?.OnMissingTagsUpdated -= OnMissingTagsUpdated;
         signalRService?.OnConnectionStatusChanged -= OnConnectionStatusChanged;
         signalRService?.OnRemoteScanEventRecorded -= OnRemoteScanEventRecorded;
+        signalRService?.OnRemoteScanEventsAcknowledged -= OnRemoteScanEventsAcknowledged;
         signalRService?.OnScannedCollectionUpdated -= OnScannedCollectionUpdated;
         foreach (var section in Sections)
             section.Dispose();
@@ -488,6 +490,11 @@ public class ImportWindowViewModel : ViewModelBase, IDisposable
         });
     }
 
+    private void OnRemoteScanEventsAcknowledged(string? mainUrl, string? referrerUrl)
+    {
+        Dispatcher.UIThread.Post(() => MarkMatchingRemoteScanEventsAcknowledged(mainUrl, referrerUrl));
+    }
+
     private void AddRemoteScanEvent(RemoteScanEventDTO scanEvent)
     {
         RemoteScanEvents.Add(CreateRemoteScanEventViewModel(scanEvent));
@@ -578,13 +585,33 @@ public class ImportWindowViewModel : ViewModelBase, IDisposable
     /// </summary>
     private void AcknowledgeMatchingRemoteScanEvents(RemoteScanEventViewModel source)
     {
+        // Update the local state immediately for responsiveness, the server will also notify about this
+        MarkMatchingRemoteScanEventsAcknowledged(source.MainUrl, source.ReferrerUrl);
+        _ = SendRemoteScanEventsAcknowledgementAsync(source.MainUrl, source.ReferrerUrl);
+    }
+
+    private async Task SendRemoteScanEventsAcknowledgementAsync(string? mainUrl, string? referrerUrl)
+    {
+        if (backendAPI == null)
+            return;
+
+        try
+        {
+            await backendAPI.AcknowledgeRemoteScanEvents(mainUrl, referrerUrl);
+        }
+        catch (Exception ex)
+        {
+            logger?.LogError(ex, "Failed to send remote scan event acknowledgement to the server");
+            windowService?.ShowErrorWindow("Failed to save acknowledgement on the server", ex);
+        }
+    }
+
+    private void MarkMatchingRemoteScanEventsAcknowledged(string? mainUrl, string? referrerUrl)
+    {
         foreach (var scanEvent in RemoteScanEvents)
         {
-            if (scanEvent.IsWarningOrError && scanEvent.MainUrl == source.MainUrl &&
-                scanEvent.ReferrerUrl == source.ReferrerUrl)
-            {
+            if (scanEvent.MainUrl == mainUrl && scanEvent.ReferrerUrl == referrerUrl)
                 scanEvent.MarkAcknowledged();
-            }
         }
 
         OnPropertyChanged(nameof(StatusHeader));
@@ -682,6 +709,7 @@ public sealed class RemoteScanEventViewModel : ViewModelBase
         ReferrerUrl = scanEvent.ReferrerUrl;
         Detail = scanEvent.Detail;
         Attempt = scanEvent.Attempt;
+        IsAcknowledged = IsWarningOrError && scanEvent.Acknowledged;
     }
 
     public DateTime CreatedAt { get; }

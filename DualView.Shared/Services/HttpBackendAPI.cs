@@ -117,6 +117,17 @@ public class HttpBackendAPI : IBackendAPI
         response.EnsureSuccessStatusCode();
     }
 
+    public async Task AcknowledgeRemoteScanEvents(string? mainUrl, string? referrerUrl)
+    {
+        using var response = await HttpClient.PostAsJsonAsync("api/v1/remoteScan/events/acknowledge",
+            new AcknowledgeRemoteScanEventsRequest
+            {
+                MainUrl = mainUrl,
+                ReferrerUrl = referrerUrl,
+            });
+        await HttpResponseUtils.EnsureSuccessStatusCodeWithDescriptionAsync(response);
+    }
+
     public async Task PauseScannedCollectionAsync(long id)
     {
         using var response = await HttpClient.PostAsync($"api/v1/scannedCollection/{id}/pause", null);
