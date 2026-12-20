@@ -17,8 +17,10 @@ public class LegacyDatabasePortTests
     {
         await using var context = SqliteTestHelpers.CreateContext(seed: true);
 
-        var root = await context.MediaFolders.FindAsync(MediaFolder.RootFolderId);
-        var uncategorized = await context.Collections.FindAsync(Collection.UncategorizedCollectionId);
+        var root = await context.MediaFolders.FindAsync([MediaFolder.RootFolderId],
+            TestContext.Current.CancellationToken);
+        var uncategorized = await context.Collections.FindAsync([Collection.UncategorizedCollectionId],
+            TestContext.Current.CancellationToken);
 
         Assert.NotNull(root);
         Assert.Equal("Root", root.Name);
@@ -187,8 +189,8 @@ public class LegacyDatabasePortTests
         await service.RenameMediaFolder(folderId, "Renamed Folder");
         await service.RenameCollection(collectionId, "Renamed Collection");
 
-        var folder = await context.MediaFolders.FindAsync(folderId);
-        var collection = await context.Collections.FindAsync(collectionId);
+        var folder = await context.MediaFolders.FindAsync([folderId], TestContext.Current.CancellationToken);
+        var collection = await context.Collections.FindAsync([collectionId], TestContext.Current.CancellationToken);
         Assert.Equal("Renamed Folder", folder!.Name);
         Assert.Equal("renamed folder", folder.NameLowerCase);
         Assert.Equal("Renamed Collection", collection!.Name);
@@ -301,13 +303,13 @@ public class LegacyDatabasePortTests
     {
         await using var connection = new SqliteConnection(
             $"Data Source=file:{Guid.NewGuid():N};Mode=Memory;Cache=Shared");
-        await connection.OpenAsync();
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseSqlite(connection)
             .Options;
 
         await using var setupContext = new AppDbContext(options);
-        await setupContext.Database.EnsureCreatedAsync();
+        await setupContext.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
         await AppDbContext.SeedData(setupContext, CancellationToken.None);
 
         await using var firstContext = new AppDbContext(options);
@@ -328,8 +330,8 @@ public class LegacyDatabasePortTests
             await firstService.CreateMediaAsync(mediaFile, secondCollectionId);
 
         var pendingMedia = new MediaFile("pending-image.jpg", "uncategorized-regression-pending");
-        await firstContext.MediaFiles.AddAsync(pendingMedia);
-        await firstContext.SaveChangesAsync();
+        await firstContext.MediaFiles.AddAsync(pendingMedia, TestContext.Current.CancellationToken);
+        await firstContext.SaveChangesAsync(TestContext.Current.CancellationToken);
         var pendingSequence = await firstService.GetNextCollectionSequenceNumberAsync(
             Collection.UncategorizedCollectionId);
         firstContext.Set<CollectionItem>().Add(new CollectionItem
@@ -338,9 +340,9 @@ public class LegacyDatabasePortTests
             MediaFileId = pendingMedia.Id,
             SequenceNumber = pendingSequence,
         });
-        await firstContext.SaveChangesAsync();
+        await firstContext.SaveChangesAsync(TestContext.Current.CancellationToken);
         pendingMedia.IsDeleted = true;
-        await firstContext.SaveChangesAsync();
+        await firstContext.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         var firstRemoval = firstService.RemoveMediaFromCollectionAsync(firstCollectionId,
             media.Take(3).Select(item => item.Id).ToList());
@@ -352,7 +354,7 @@ public class LegacyDatabasePortTests
             .IgnoreQueryFilters()
             .Where(item => item.CollectionId == Collection.UncategorizedCollectionId)
             .Select(item => item.MediaFileId)
-            .ToListAsync();
+            .ToListAsync(TestContext.Current.CancellationToken);
         Assert.Equal(media.Select(item => item.Id).Append(pendingMedia.Id).ToHashSet(),
             uncategorizedBeforeImport.ToHashSet());
 
@@ -364,11 +366,11 @@ public class LegacyDatabasePortTests
             .IgnoreQueryFilters()
             .Where(item => item.CollectionId == Collection.UncategorizedCollectionId)
             .Select(item => item.MediaFileId)
-            .ToListAsync();
+            .ToListAsync(TestContext.Current.CancellationToken);
         var targetItems = await firstContext.Set<CollectionItem>()
             .Where(item => item.CollectionId == targetCollectionId)
             .Select(item => item.MediaFileId)
-            .ToListAsync();
+            .ToListAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(media.Skip(2).Select(item => item.Id).Append(pendingMedia.Id).ToHashSet(),
             uncategorizedAfterImport.ToHashSet());

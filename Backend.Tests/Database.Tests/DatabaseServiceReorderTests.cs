@@ -31,14 +31,14 @@ public class DatabaseServiceReorderTests
         var firstSection = new UploadSection("First") { Selected = true, DisplayIndex = 0 };
         var secondSection = new UploadSection("Second") { DisplayIndex = 1 };
         await context.UploadSections.AddRangeAsync(firstSection, secondSection);
-        await context.SaveChangesAsync();
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         await service.SetUploadSectionActiveAsync(secondSection.Id);
 
         Assert.False(await context.UploadSections.Where(section => section.Id == firstSection.Id)
-            .Select(section => section.Selected).SingleAsync());
+            .Select(section => section.Selected).SingleAsync(TestContext.Current.CancellationToken));
         Assert.True(await context.UploadSections.Where(section => section.Id == secondSection.Id)
-            .Select(section => section.Selected).SingleAsync());
+            .Select(section => section.Selected).SingleAsync(TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -48,13 +48,13 @@ public class DatabaseServiceReorderTests
         var service = new DatabaseService(logger, context, updateNotifier,
             appEvents, dataFolderService, mediaProcessingService);
         var section = new UploadSection("Current") { Selected = true };
-        await context.UploadSections.AddAsync(section);
-        await context.SaveChangesAsync();
+        await context.UploadSections.AddAsync(section, TestContext.Current.CancellationToken);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         await Assert.ThrowsAsync<ArgumentException>(() => service.SetUploadSectionActiveAsync(999));
 
         Assert.True(await context.UploadSections.Where(item => item.Id == section.Id)
-            .Select(item => item.Selected).SingleAsync());
+            .Select(item => item.Selected).SingleAsync(TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -66,7 +66,7 @@ public class DatabaseServiceReorderTests
             appEvents, dataFolderService, mediaProcessingService);
 
         var collection = new Collection("Test");
-        await context.Collections.AddAsync(collection);
+        await context.Collections.AddAsync(collection, TestContext.Current.CancellationToken);
 
         var media1 = new MediaFile("p1", "h1") { Id = 10 };
         var media2 = new MediaFile("p2", "h2") { Id = 20 };
@@ -77,14 +77,14 @@ public class DatabaseServiceReorderTests
         collection.Items.Add(new CollectionItem { Collection = collection, MediaFile = media2, SequenceNumber = 1 });
         collection.Items.Add(new CollectionItem { Collection = collection, MediaFile = media3, SequenceNumber = 2 });
 
-        await context.SaveChangesAsync();
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         // Act - Reorder only media2 and media1
         await service.ReorderCollection(collection.Id, new List<long> { 20, 10 });
 
         // Assert
         var updatedCollection = await context.Collections.Include(c => c.Items)
-            .FirstOrDefaultAsync(c => c.Id == collection.Id);
+            .FirstOrDefaultAsync(c => c.Id == collection.Id, TestContext.Current.CancellationToken);
 
         Assert.NotNull(updatedCollection);
         Assert.Equal(3, updatedCollection.Items.Count); // Should still have 3 items
@@ -109,8 +109,8 @@ public class DatabaseServiceReorderTests
         var media = Enumerable.Range(1, 5)
             .Select(index => new MediaFile($"p{index}", $"h{index}") { Id = index * 10 })
             .ToList();
-        await context.Collections.AddAsync(collection);
-        await context.MediaFiles.AddRangeAsync(media);
+        await context.Collections.AddAsync(collection, TestContext.Current.CancellationToken);
+        await context.MediaFiles.AddRangeAsync(media, TestContext.Current.CancellationToken);
         foreach (var (item, index) in media.Select((item, index) => (item, index)))
         {
             collection.Items.Add(new CollectionItem
@@ -121,7 +121,7 @@ public class DatabaseServiceReorderTests
             });
         }
         media[2].IsDeleted = true;
-        await context.SaveChangesAsync();
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         await service.ReorderCollectionPageAsync(collection.Id, new CollectionReorderRequest
         {
@@ -132,7 +132,7 @@ public class DatabaseServiceReorderTests
             .Where(item => item.CollectionId == collection.Id)
             .OrderBy(item => item.SequenceNumber)
             .Select(item => item.MediaFileId)
-            .ToListAsync();
+            .ToListAsync(TestContext.Current.CancellationToken);
         Assert.Equal([10, 40, 20, 30, 50], order);
     }
 
@@ -146,8 +146,8 @@ public class DatabaseServiceReorderTests
         var media = Enumerable.Range(1, 5)
             .Select(index => new MediaFile($"p{index}", $"h{index}") { Id = index * 10 })
             .ToList();
-        await context.Collections.AddAsync(collection);
-        await context.MediaFiles.AddRangeAsync(media);
+        await context.Collections.AddAsync(collection, TestContext.Current.CancellationToken);
+        await context.MediaFiles.AddRangeAsync(media, TestContext.Current.CancellationToken);
         foreach (var (item, index) in media.Select((item, index) => (item, index)))
         {
             collection.Items.Add(new CollectionItem
@@ -157,7 +157,7 @@ public class DatabaseServiceReorderTests
                 SequenceNumber = index,
             });
         }
-        await context.SaveChangesAsync();
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         await service.ReorderCollectionPageAsync(collection.Id, new CollectionReorderRequest
         {
@@ -170,7 +170,7 @@ public class DatabaseServiceReorderTests
             .Where(item => item.CollectionId == collection.Id)
             .OrderBy(item => item.SequenceNumber)
             .Select(item => item.MediaFileId)
-            .ToListAsync();
+            .ToListAsync(TestContext.Current.CancellationToken);
         Assert.Equal([10, 20, 30, 50, 40], order);
     }
 
@@ -187,8 +187,8 @@ public class DatabaseServiceReorderTests
             new("Alpha", "h10") { Id = 10 },
             new("Bravo", "h20") { Id = 20 },
         };
-        await context.Collections.AddAsync(collection);
-        await context.MediaFiles.AddRangeAsync(media);
+        await context.Collections.AddAsync(collection, TestContext.Current.CancellationToken);
+        await context.MediaFiles.AddRangeAsync(media, TestContext.Current.CancellationToken);
         foreach (var (item, index) in media.Select((item, index) => (item, index)))
         {
             collection.Items.Add(new CollectionItem
@@ -198,7 +198,7 @@ public class DatabaseServiceReorderTests
                 SequenceNumber = index,
             });
         }
-        await context.SaveChangesAsync();
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         // Name order is [10, 20, 30]. Move 20 before 10 and save that display order.
         await service.ReorderCollectionPageAsync(collection.Id, new CollectionReorderRequest
@@ -212,7 +212,7 @@ public class DatabaseServiceReorderTests
             .Where(item => item.CollectionId == collection.Id)
             .OrderBy(item => item.SequenceNumber)
             .Select(item => item.MediaFileId)
-            .ToListAsync();
+            .ToListAsync(TestContext.Current.CancellationToken);
         Assert.Equal([20, 10, 30], order);
     }
 
@@ -226,8 +226,8 @@ public class DatabaseServiceReorderTests
         var media = Enumerable.Range(1, 100)
             .Select(index => new MediaFile($"p{index}", $"h{index}") { Id = index })
             .ToList();
-        await context.Collections.AddAsync(collection);
-        await context.MediaFiles.AddRangeAsync(media);
+        await context.Collections.AddAsync(collection, TestContext.Current.CancellationToken);
+        await context.MediaFiles.AddRangeAsync(media, TestContext.Current.CancellationToken);
         foreach (var (item, index) in media.Select((item, index) => (item, index)))
         {
             collection.Items.Add(new CollectionItem
@@ -237,7 +237,7 @@ public class DatabaseServiceReorderTests
                 SequenceNumber = index,
             });
         }
-        await context.SaveChangesAsync();
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         // Page 2 with page size 25 contains items 26 through 50. Reorder only three of them.
         var pageOrder = Enumerable.Range(26, 25).Select(index => (long)index).ToList();
@@ -257,7 +257,7 @@ public class DatabaseServiceReorderTests
             .Where(item => item.CollectionId == collection.Id)
             .OrderBy(item => item.SequenceNumber)
             .Select(item => item.MediaFileId)
-            .ToListAsync();
+            .ToListAsync(TestContext.Current.CancellationToken);
         var expectedOrder = Enumerable.Range(1, 25).Select(index => (long)index)
             .Concat(pageOrder)
             .Concat(Enumerable.Range(51, 50).Select(index => (long)index));
@@ -276,13 +276,13 @@ public class DatabaseServiceReorderTests
         var media1 = new MediaFile("p1", "h1") { Id = 10 };
         var deletedMedia = new MediaFile("p2", "h2") { Id = 20 };
         var media3 = new MediaFile("p3", "h3") { Id = 30 };
-        await context.UploadSections.AddAsync(section);
+        await context.UploadSections.AddAsync(section, TestContext.Current.CancellationToken);
         await context.MediaFiles.AddRangeAsync(media1, deletedMedia, media3);
         await context.UploadSectionItems.AddRangeAsync(
             new UploadSectionItem { UploadSection = section, MediaFile = media1, Index = 0 },
             new UploadSectionItem { UploadSection = section, MediaFile = deletedMedia, Index = 1 },
             new UploadSectionItem { UploadSection = section, MediaFile = media3, Index = 2 });
-        await context.SaveChangesAsync();
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
         await service.DeleteMediaAsync(deletedMedia.Id);
 
         // Act
@@ -293,7 +293,7 @@ public class DatabaseServiceReorderTests
             .IgnoreQueryFilters()
             .Where(item => item.UploadSectionId == section.Id)
             .OrderBy(item => item.Index)
-            .ToListAsync();
+            .ToListAsync(TestContext.Current.CancellationToken);
         Assert.Equal([30, 10, 20], items.Select(item => item.MediaFileId));
     }
 
@@ -308,12 +308,12 @@ public class DatabaseServiceReorderTests
         var collection = new Collection("Test");
         var media1 = new MediaFile("z-file", "h1") { Id = 10 };
         var media2 = new MediaFile("a-file", "h2") { Id = 20 };
-        await context.Collections.AddAsync(collection);
+        await context.Collections.AddAsync(collection, TestContext.Current.CancellationToken);
         await context.MediaFiles.AddRangeAsync(media1, media2);
 
         collection.Items.Add(new CollectionItem { Collection = collection, MediaFile = media1, SequenceNumber = 0 });
         collection.Items.Add(new CollectionItem { Collection = collection, MediaFile = media2, SequenceNumber = 1 });
-        await context.SaveChangesAsync();
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         // Act
         var (items, total) = await service.GetCollectionContents(collection.Id, 0, 10);

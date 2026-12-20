@@ -176,7 +176,12 @@ var app = builder.Build();
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
+    // Obsolete since .NET 11 (VS and VS Code no longer need the debug proxy), but kept for now so that other IDEs
+    // relying on the proxy (and the inspectUri in launchSettings.json) can still debug the Blazor client
+    // (Rider is unconfirmed)
+#pragma warning disable ASPDEPR011
     app.UseWebAssemblyDebugging();
+#pragma warning restore ASPDEPR011
 }
 else
 {

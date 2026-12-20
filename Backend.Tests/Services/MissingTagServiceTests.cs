@@ -55,12 +55,12 @@ public class MissingTagServiceTests
         await service.ReportTagAsync("alias", MissingTagTarget.MediaFile, 10);
 
         appEvents.TagUpdated += Raise.Event<IAppEvents.TagUpdatedEventHandler>(1L);
-        await applicationStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await applicationStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         appEvents.TagUpdated += Raise.Event<IAppEvents.TagUpdatedEventHandler>(1L);
 
         try
         {
-            var delay = Task.Delay(150);
+            var delay = Task.Delay(150, TestContext.Current.CancellationToken);
             Assert.Same(delay, await Task.WhenAny(secondUpdateStarted.Task, delay));
         }
         finally
@@ -68,8 +68,8 @@ public class MissingTagServiceTests
             finishApplication.TrySetResult();
         }
 
-        await updatesCompleted.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await secondUpdateStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await updatesCompleted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await secondUpdateStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.Empty(await service.GetMissingTagsAsync());
         await database.Received(1)
             .AddParsedAppliedTagsToMediaAsync(Arg.Any<List<long>>(), Arg.Any<List<AppliedTagDTO>>());

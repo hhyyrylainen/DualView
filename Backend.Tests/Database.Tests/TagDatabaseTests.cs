@@ -35,7 +35,7 @@ public class TagDatabaseTests
         var tagId = await service.CreateTagAsync("TestTag", TagCategory.DescribeCharacterObject);
 
         // Assert
-        var tag = await context.Tags.FindAsync(tagId);
+        var tag = await context.Tags.FindAsync([tagId], TestContext.Current.CancellationToken);
         Assert.NotNull(tag);
         Assert.Equal("testtag", tag.Name);
     }
@@ -51,7 +51,7 @@ public class TagDatabaseTests
         var tagId = await service.CreateTagWithDetailsAsync("Alice (Alice in Wonderland)",
             TagCategory.CharacterPerson, "a description", [seriesId]);
 
-        var tag = await context.Tags.FindAsync(tagId);
+        var tag = await context.Tags.FindAsync([tagId], TestContext.Current.CancellationToken);
         Assert.NotNull(tag);
         Assert.Equal("alice (alice in wonderland)", tag.Name);
         Assert.Equal("a description", tag.Description);
@@ -193,7 +193,8 @@ public class TagDatabaseTests
         await service.CreateTagAliasAsync(tagId, "AliasName");
 
         // Assert
-        var alias = await context.TagAliases.FirstOrDefaultAsync(a => a.TagId == tagId);
+        var alias = await context.TagAliases.FirstOrDefaultAsync(a => a.TagId == tagId,
+            TestContext.Current.CancellationToken);
         Assert.NotNull(alias);
         Assert.Equal("aliasname", alias.Name);
     }
@@ -210,7 +211,8 @@ public class TagDatabaseTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.CreateTagAsync("Conflicting Name", TagCategory.DescribeCharacterObject));
 
-        Assert.Null(await context.Tags.FirstOrDefaultAsync(tag => tag.Name == "conflicting name"));
+        Assert.Null(await context.Tags.FirstOrDefaultAsync(tag => tag.Name == "conflicting name",
+            TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -257,11 +259,11 @@ public class TagDatabaseTests
         await service.AddParsedAppliedTagToUploadSectionAsync(section.Id, sharedTag.GetDTO());
         await service.AddParsedAppliedTagToCollectionAsync(collectionId, modifiedTag.GetDTO());
         await service.AddParsedAppliedTagToUploadSectionAsync(section.Id, combinedTag.GetDTO());
-        var appliedTagCount = await context.AppliedTags.CountAsync();
+        var appliedTagCount = await context.AppliedTags.CountAsync(TestContext.Current.CancellationToken);
         await service.AddParsedAppliedTagToUploadSectionAsync(section.Id, sharedTag.GetDTO());
         await service.AddParsedAppliedTagToUploadSectionAsync(section.Id, sharedTag.GetDTO());
 
-        Assert.Equal(appliedTagCount, await context.AppliedTags.CountAsync());
+        Assert.Equal(appliedTagCount, await context.AppliedTags.CountAsync(TestContext.Current.CancellationToken));
 
         var collectionTags = (await service.GetCollectionAppliedTagsAsync(collectionId))
             .Select(tag => tag.GetDTO()).ToList();
@@ -296,7 +298,7 @@ public class TagDatabaseTests
         var parser = new TagParser(service);
         var media = new MediaFile("hair.jpg", "hair-hash");
         context.MediaFiles.Add(media);
-        await context.SaveChangesAsync();
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         var parsed = await parser.ParseTag("very long hair");
 
@@ -352,7 +354,7 @@ public class TagDatabaseTests
 
         context.ChangeTracker.Clear();
         Assert.Single(await service.GetUploadSectionAppliedTagsAsync(section.Id));
-        Assert.Equal(1, await context.AppliedTags.CountAsync());
+        Assert.Equal(1, await context.AppliedTags.CountAsync(TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -366,16 +368,16 @@ public class TagDatabaseTests
         var firstAppliedTag = new AppliedTag(tagId);
         var secondAppliedTag = new AppliedTag(tagId);
         context.AppliedTags.AddRange(firstAppliedTag, secondAppliedTag);
-        await context.SaveChangesAsync();
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
         section.AppliedTags.Add(firstAppliedTag);
-        await context.SaveChangesAsync();
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         var returnedId = await service.AddAppliedTagToUploadSectionAsync(section.Id, tagId, null, null, null);
         var sectionTags = await service.GetUploadSectionAppliedTagsAsync(section.Id);
 
         Assert.Contains(returnedId, new[] { firstAppliedTag.Id, secondAppliedTag.Id });
         Assert.Single(sectionTags);
-        Assert.Equal(2, await context.AppliedTags.CountAsync());
+        Assert.Equal(2, await context.AppliedTags.CountAsync(TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -389,13 +391,13 @@ public class TagDatabaseTests
         var secondMedia = new MediaFile("second.jpg", "bulk-hash-2");
         var thirdMedia = new MediaFile("third.jpg", "bulk-hash-3");
         context.MediaFiles.AddRange(firstMedia, secondMedia, thirdMedia);
-        await context.SaveChangesAsync();
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         var tag = new AppliedTagDTO(0, tagId);
         await service.AddParsedAppliedTagsToMediaAsync(
             [firstMedia.Id, secondMedia.Id], [tag]);
 
-        Assert.Equal(1, await context.AppliedTags.CountAsync());
+        Assert.Equal(1, await context.AppliedTags.CountAsync(TestContext.Current.CancellationToken));
         Assert.All(new[] { firstMedia.Id, secondMedia.Id }, mediaId =>
             Assert.Single(context.MediaFiles
                 .Where(media => media.Id == mediaId)
@@ -404,7 +406,7 @@ public class TagDatabaseTests
         await service.AddParsedAppliedTagsToMediaAsync(
             [firstMedia.Id, secondMedia.Id, thirdMedia.Id], [tag]);
 
-        Assert.Equal(1, await context.AppliedTags.CountAsync());
+        Assert.Equal(1, await context.AppliedTags.CountAsync(TestContext.Current.CancellationToken));
         foreach (var mediaId in new[] { firstMedia.Id, secondMedia.Id, thirdMedia.Id })
         {
             var mediaTags = await service.GetMediaAppliedTagsAsync(mediaId);
@@ -422,7 +424,7 @@ public class TagDatabaseTests
         var targetTagId = await service.CreateTagAsync("target tag", TagCategory.DescribeCharacterObject);
         var media = new MediaFile("merge.jpg", "merge-hash");
         context.MediaFiles.Add(media);
-        await context.SaveChangesAsync();
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         await service.AddParsedAppliedTagToMediaAsync(media.Id, new AppliedTagDTO(0, sourceTagId));
         await service.AddParsedAppliedTagToMediaAsync(media.Id, new AppliedTagDTO(0, targetTagId));
@@ -432,6 +434,6 @@ public class TagDatabaseTests
         var mediaTags = await service.GetMediaAppliedTagsAsync(media.Id);
         Assert.Single(mediaTags);
         Assert.Equal(targetTagId, mediaTags[0].TagId);
-        Assert.Equal(1, await context.AppliedTags.CountAsync());
+        Assert.Equal(1, await context.AppliedTags.CountAsync(TestContext.Current.CancellationToken));
     }
 }

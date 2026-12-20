@@ -27,7 +27,8 @@ public class ImageProcessingPortTests
         Assert.Equal(914u, image.Width);
         Assert.Equal(1280u, image.Height);
         Assert.Equal(MediaType.Jpeg, MediaTypeExtensions.TypeFromExtension(Path.GetExtension(path)));
-        Assert.False(string.IsNullOrWhiteSpace(await MediaHash.CalculateMediaHashAsync(stream)));
+        Assert.False(string.IsNullOrWhiteSpace(await MediaHash.CalculateMediaHashAsync(stream,
+            TestContext.Current.CancellationToken)));
     }
 
     [Fact]

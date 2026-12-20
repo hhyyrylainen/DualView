@@ -40,6 +40,6 @@ public class UploadSectionRoutingTests
 
         await Assert.ThrowsAsync<ArgumentException>(() => service.CreateMediaInUploadSectionAsync(media, 999));
 
-        Assert.False(await context.MediaFiles.AnyAsync());
+        Assert.False(await context.MediaFiles.AnyAsync(TestContext.Current.CancellationToken));
     }
 }

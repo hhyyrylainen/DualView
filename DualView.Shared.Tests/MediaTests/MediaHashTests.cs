@@ -13,7 +13,7 @@ public class MediaHashTests
         // ReSharper disable once MethodHasAsyncOverload
         var first = MediaHash.CalculateMediaHash(stream);
         stream.Position = stream.Length;
-        var second = await MediaHash.CalculateMediaHashAsync(stream);
+        var second = await MediaHash.CalculateMediaHashAsync(stream, TestContext.Current.CancellationToken);
 
         Assert.Equal(first, second);
         Assert.Equal("_FDxo8nL8BVNfch5mERmJMi3j4TFy+9PgTmgyL4eSXY=", first);
