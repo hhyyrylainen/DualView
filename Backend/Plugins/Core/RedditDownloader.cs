@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using AngleSharp;
 using AngleSharp.Dom;
@@ -212,45 +213,41 @@ public class RedditDownloader : IRemoteDownloadPlugin
 
             case UrlInformation.ContentPage:
             {
-                // Try to find the image on it
-
-                var matches = RedditHostedImageRegex.Matches(content);
                 var result = new PageScanResult();
 
-                if (matches.Count > 0)
+                // Images hosted on reddit
+                foreach (var match in RedditHostedImageRegex.Matches(content))
                 {
-                    foreach (var match in matches)
-                    {
-                        var download = match.ToString();
+                    var download = match.ToString();
 
-                        if (string.IsNullOrEmpty(download))
-                            continue;
+                    if (string.IsNullOrEmpty(download))
+                        continue;
 
-                        result.Content.Add(new RemoteDownloadRequest
-                        {
-                            ImageUrl = download,
-                            Referrer = request.HtmlUrl,
-                            PageUrl = request.HtmlUrl,
-                            CanonicalUrl = ConvertToCanonicalUrl(download),
-                            ImpersonationHeaders = request.ImpersonationHeaders.CloneShallow(),
-                            TargetImportSection = request.TargetImportSection,
-                            Cookies = request.Cookies.CloneShallow(),
-                            Enriched = true,
-                        });
-                    }
+                    var canonical = ConvertToCanonicalUrl(download);
+                    if (result.Content.Any(c => c.CanonicalUrl == canonical))
+                        continue;
+
+                    result.Content.Add(CreateContentRequest(request, download, canonical, null));
+                }
+
+                // Videos hosted on reddit
+                foreach (var videoUrl in GetRedditVideoUrls(document, request.HtmlUrl))
+                {
+                    var canonical = StripQuery(videoUrl);
+                    if (result.Content.Any(c => c.CanonicalUrl == canonical))
+                        continue;
+
+                    result.Content.Add(CreateContentRequest(request, videoUrl, canonical, MediaType.Mp4));
                 }
 
                 if (result.Content.Count < 1)
                 {
-                    // Videos can't be downloaded, so fail without retrying to let a gallery scan continue
-                    if (content.Contains("redgifs.com/watch/", StringComparison.OrdinalIgnoreCase) ||
-                        content.Contains("https://v.redd.it/", StringComparison.OrdinalIgnoreCase))
-                    {
+                    // Redgifs videos can't be downloaded, so fail without retrying to let a gallery scan continue
+                    if (content.Contains("redgifs.com/watch/", StringComparison.OrdinalIgnoreCase))
                         throw new UnsupportedPageContentException("Reddit videos can't be downloaded");
-                    }
 
                     // TODO: "normal" links not hosted by reddit
-                    throw new InvalidOperationException("No image links found");
+                    throw new InvalidOperationException("No image or video links found");
                 }
 
                 return result;
@@ -261,6 +258,114 @@ public class RedditDownloader : IRemoteDownloadPlugin
             default:
                 throw new InvalidOperationException("Unknown page type to scan");
         }
+    }
+
+    private static string StripQuery(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return url;
+
+        return uri.GetLeftPart(UriPartial.Path);
+    }
+
+    private RemoteDownloadRequest CreateContentRequest(RemoteDownloadRequest pageRequest, string url,
+        string canonical, MediaType? mediaType)
+    {
+        return new RemoteDownloadRequest
+        {
+            ImageUrl = url,
+            Referrer = pageRequest.HtmlUrl,
+            PageUrl = pageRequest.HtmlUrl,
+            CanonicalUrl = canonical,
+            MediaType = mediaType,
+            ImpersonationHeaders = pageRequest.ImpersonationHeaders.CloneShallow(),
+            TargetImportSection = pageRequest.TargetImportSection,
+            Cookies = pageRequest.Cookies.CloneShallow(),
+            Enriched = true,
+        };
+    }
+
+    /// <summary>
+    ///   Finds the best quality MP4 of reddit hosted videos (v.redd.it) for the post on a content page. Reddit
+    ///   provides "packaged" MP4 files (that include audio) in a JSON attribute on the video player element.
+    /// </summary>
+    /// <param name="document">The post page</param>
+    /// <param name="pageUrl">Url of the post page, used to find the post ID</param>
+    /// <returns>Video URLs that can be directly downloaded</returns>
+    private List<string> GetRedditVideoUrls(IDocument document, string pageUrl)
+    {
+        var result = new List<string>();
+
+        var players = document.QuerySelectorAll("shreddit-player[packaged-media-json]").ToList();
+
+        // Only take the videos of this post (and not, for example, other posts shown on the page)
+        var match = ContentPageRegex.Match(pageUrl);
+        if (match.Success)
+        {
+            var postId = "t3_" + match.Groups[2].Value;
+            var postPlayers = players.Where(p => p.GetAttribute("post-id") == postId).ToList();
+
+            if (postPlayers.Count > 0)
+                players = postPlayers;
+        }
+
+        foreach (var player in players)
+        {
+            var json = player.GetAttribute("packaged-media-json");
+            if (string.IsNullOrWhiteSpace(json))
+                continue;
+
+            try
+            {
+                using var parsed = JsonDocument.Parse(json);
+
+                if (!parsed.RootElement.TryGetProperty("playbackMp4s", out var playback) ||
+                    !playback.TryGetProperty("permutations", out var permutations) ||
+                    permutations.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                string? bestUrl = null;
+                long bestPixels = -1;
+
+                foreach (var permutation in permutations.EnumerateArray())
+                {
+                    if (!permutation.TryGetProperty("source", out var source) ||
+                        !source.TryGetProperty("url", out var urlElement))
+                    {
+                        continue;
+                    }
+
+                    var url = urlElement.GetString();
+                    if (string.IsNullOrEmpty(url))
+                        continue;
+
+                    long pixels = 0;
+                    if (source.TryGetProperty("dimensions", out var dimensions) &&
+                        dimensions.TryGetProperty("width", out var width) &&
+                        dimensions.TryGetProperty("height", out var height))
+                    {
+                        pixels = width.GetInt64() * height.GetInt64();
+                    }
+
+                    if (pixels > bestPixels)
+                    {
+                        bestPixels = pixels;
+                        bestUrl = url;
+                    }
+                }
+
+                if (bestUrl != null && !result.Contains(bestUrl))
+                    result.Add(bestUrl);
+            }
+            catch (JsonException e)
+            {
+                logger.LogWarning(e, "Failed to parse reddit video player media info on {Url}", pageUrl);
+            }
+        }
+
+        return result;
     }
 
     /// <summary>
