@@ -85,10 +85,29 @@
                                     <TextBlock Grid.Row="0" Grid.Column="2" Text="{Binding Detail}" TextWrapping="Wrap"
                                                Margin="8,0" />
                                     <StackPanel Grid.Row="0" Grid.Column="3" Orientation="Horizontal" Spacing="4">
-                                        <Button Content="Copy main URL" Command="{Binding CopyMainUrl}" />
-                                        <Button Content="Copy referrer" Command="{Binding CopyReferrerUrl}" />
+                                        <Button Content="Open Main URL" Command="{Binding OpenMainUrl}">
+                                            <Button.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="Copy Main URL" Command="{Binding CopyMainUrl}" />
+                                                </ContextMenu>
+                                            </Button.ContextMenu>
+                                        </Button>
+                                        <Button Content="Copy referrer" Command="{Binding CopyReferrerUrl}">
+                                            <Button.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="Open Referrer" Command="{Binding OpenReferrerUrl}" />
+                                                </ContextMenu>
+                                            </Button.ContextMenu>
+                                        </Button>
                                         <Button Content="Acknowledge" Command="{Binding Acknowledge}"
-                                                IsVisible="{Binding IsWarningOrError}" />
+                                                IsVisible="{Binding IsWarningOrError}">
+                                            <Button.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="Open and Acknowledge"
+                                                              Command="{Binding OpenAndAcknowledge}" />
+                                                </ContextMenu>
+                                            </Button.ContextMenu>
+                                        </Button>
                                     </StackPanel>
                                     <TextBlock Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="4"
                                                Text="{Binding MainUrl}" TextWrapping="Wrap" />

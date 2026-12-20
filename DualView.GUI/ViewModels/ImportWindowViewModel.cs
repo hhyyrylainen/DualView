@@ -138,6 +138,8 @@ public class ImportWindowViewModel : ViewModelBase, IDisposable
 
     public Func<string, Task>? RequestCopyToClipboard { get; set; }
 
+    public Func<string, Task>? RequestOpenUrl { get; set; }
+
     public string MissingTagsHeader => $"Missing Tags ({MissingTags.Count})";
 
     public bool SortMissingTagsByFrequency
@@ -563,8 +565,29 @@ public class ImportWindowViewModel : ViewModelBase, IDisposable
 
     private RemoteScanEventViewModel CreateRemoteScanEventViewModel(RemoteScanEventDTO scanEvent)
     {
-        return new RemoteScanEventViewModel(scanEvent, RequestCopyToClipboard,
-            () => OnPropertyChanged(nameof(StatusHeader)));
+        // Lambdas are used so that the callbacks set by the view after the view model creation are also used
+        return new RemoteScanEventViewModel(scanEvent,
+            text => RequestCopyToClipboard?.Invoke(text) ?? Task.CompletedTask,
+            url => RequestOpenUrl?.Invoke(url) ?? Task.CompletedTask,
+            AcknowledgeMatchingRemoteScanEvents);
+    }
+
+    /// <summary>
+    ///   Acknowledges all events with the same main and referrer URLs so that retries of the same scan don't
+    ///   need to be acknowledged one by one
+    /// </summary>
+    private void AcknowledgeMatchingRemoteScanEvents(RemoteScanEventViewModel source)
+    {
+        foreach (var scanEvent in RemoteScanEvents)
+        {
+            if (scanEvent.IsWarningOrError && scanEvent.MainUrl == source.MainUrl &&
+                scanEvent.ReferrerUrl == source.ReferrerUrl)
+            {
+                scanEvent.MarkAcknowledged();
+            }
+        }
+
+        OnPropertyChanged(nameof(StatusHeader));
     }
 
     private async Task ReloadMissingTagsAsync()
@@ -644,12 +667,14 @@ public class ImportWindowViewModel : ViewModelBase, IDisposable
 public sealed class RemoteScanEventViewModel : ViewModelBase
 {
     private readonly Func<string, Task>? requestCopyToClipboard;
-    private readonly Action? acknowledged;
+    private readonly Func<string, Task>? requestOpenUrl;
+    private readonly Action<RemoteScanEventViewModel>? acknowledged;
 
     public RemoteScanEventViewModel(RemoteScanEventDTO scanEvent, Func<string, Task>? requestCopyToClipboard,
-        Action? acknowledged)
+        Func<string, Task>? requestOpenUrl, Action<RemoteScanEventViewModel>? acknowledged)
     {
         this.requestCopyToClipboard = requestCopyToClipboard;
+        this.requestOpenUrl = requestOpenUrl;
         this.acknowledged = acknowledged;
         CreatedAt = scanEvent.CreatedAt.LocalDateTime;
         EventType = scanEvent.EventType;
@@ -693,7 +718,34 @@ public sealed class RemoteScanEventViewModel : ViewModelBase
             return;
 
         IsAcknowledged = true;
-        acknowledged?.Invoke();
+        acknowledged?.Invoke(this);
+    }
+
+    public void OpenAndAcknowledge()
+    {
+        OpenMainUrl();
+        Acknowledge();
+    }
+
+    /// <summary>
+    ///   Marks this as acknowledged without notifying the parent (used when the parent acknowledges a group)
+    /// </summary>
+    public void MarkAcknowledged()
+    {
+        if (IsWarningOrError)
+            IsAcknowledged = true;
+    }
+
+    public void OpenMainUrl()
+    {
+        if (!string.IsNullOrEmpty(MainUrl))
+            _ = requestOpenUrl?.Invoke(MainUrl);
+    }
+
+    public void OpenReferrerUrl()
+    {
+        if (!string.IsNullOrEmpty(ReferrerUrl))
+            _ = requestOpenUrl?.Invoke(ReferrerUrl);
     }
 
     public void CopyMainUrl()
