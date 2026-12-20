@@ -41,7 +41,7 @@ publish-server:
 publish-gui:
 	$(DOTNET) publish DualView.GUI/DualView.GUI.csproj \
 	  --configuration "$(CONFIGURATION)" --runtime "$(RUNTIME)" --self-contained true \
-	  -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true \
+	  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
 	  -p:PublishReadyToRun=true \
 	  -p:DebugType=None -p:DebugSymbols=false --output "$(GUI_PUBLISH_DIR)"
 
