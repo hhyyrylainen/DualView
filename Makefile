@@ -33,12 +33,16 @@ help:
 publish: publish-server
 	$(MAKE) publish-gui
 
+# Publish directories are cleared first, as publish skips copying a file if the existing copy is newer.
+# A package update can ship a DLL with an older timestamp, which would otherwise leave the old version in place.
 publish-server:
+	rm -rf -- "$(SERVER_PUBLISH_DIR)"
 	$(DOTNET) publish DualView.Server/DualView.Server.csproj \
 	  --configuration "$(CONFIGURATION)" --runtime "$(RUNTIME)" --self-contained true \
 	  --output "$(SERVER_PUBLISH_DIR)"
 
 publish-gui:
+	rm -rf -- "$(GUI_PUBLISH_DIR)"
 	$(DOTNET) publish DualView.GUI/DualView.GUI.csproj \
 	  --configuration "$(CONFIGURATION)" --runtime "$(RUNTIME)" --self-contained true \
 	  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
@@ -51,6 +55,7 @@ install: install-files
 
 install-files: publish
 	$(MAKE) stop
+	rm -rf -- "$(SERVER_INSTALL_DIR)"
 	install -d "$(INSTALL_DIR)" "$(SERVER_INSTALL_DIR)"
 	install -m 755 "$(GUI_PUBLISH_DIR)/DualView.GUI" "$(INSTALL_DIR)/DualView.GUI"
 	cp -a "$(SERVER_PUBLISH_DIR)/." "$(SERVER_INSTALL_DIR)/"
