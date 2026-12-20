@@ -450,6 +450,14 @@ public sealed class RemoteGalleryScannerService : IRemoteGalleryScannerService, 
                 if (result.Subpages.Count == 0 && result.Content.Count == 0)
                     throw new InvalidOperationException("The page scan returned no subpages or content");
             }
+            catch (UnsupportedPageContentException e)
+            {
+                // The scan service already recorded the failure event, skip this page and continue with the rest
+                logger.LogInformation(e, "Skipping unsupported page {Url} in remote gallery {GalleryId}",
+                    page.HtmlUrl, galleryId);
+                await SkipPendingPageAsync(galleryId, page, cancellationToken);
+                continue;
+            }
             catch (Exception e) when (!cancellationToken.IsCancellationRequested)
             {
                 await MarkGalleryFailedAsync(galleryId, e.Message);
@@ -489,6 +497,34 @@ public sealed class RemoteGalleryScannerService : IRemoteGalleryScannerService, 
             return false;
 
         return IsContentPage(await plugin.InspectWebsiteRequest(page, downloadProvider, cancellationToken));
+    }
+
+    private async Task SkipPendingPageAsync(long galleryId, RemoteDownloadRequest page,
+        CancellationToken cancellationToken)
+    {
+        using var scope = serviceScopeFactory.CreateScope();
+        var database = scope.ServiceProvider.GetRequiredService<IDatabaseService>();
+        var gallery = await database.GetScannedCollectionAsync(galleryId);
+        if (gallery == null)
+            return;
+
+        var state = DeserializeState(gallery.ScannerState);
+        state.PendingPages.RemoveAll(candidate => candidate.HtmlUrl == page.HtmlUrl);
+
+        var plugin = await FindGalleryPluginAsync(page, cancellationToken);
+        state.SeenUrls.Add(plugin?.ConvertToCanonicalUrl(page.HtmlUrl) ?? page.HtmlUrl);
+
+        gallery.ScannerState = JsonSerializer.Serialize(state);
+        gallery.CurrentlyScannedUrl = state.PendingPages.FirstOrDefault()?.HtmlUrl;
+
+        try
+        {
+            await database.SaveScannedCollectionAsync(gallery);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            logger.LogWarning("Failed to remove skipped page from remote gallery {GalleryId}", galleryId);
+        }
     }
 
     private async Task ClearGalleryPageWaitAsync(long galleryId)

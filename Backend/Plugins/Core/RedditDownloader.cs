@@ -240,9 +240,18 @@ public class RedditDownloader : IRemoteDownloadPlugin
                     }
                 }
 
-                // TODO: "normal" links not hosted by reddit
                 if (result.Content.Count < 1)
+                {
+                    // Videos can't be downloaded, so fail without retrying to let a gallery scan continue
+                    if (content.Contains("redgifs.com/watch/", StringComparison.OrdinalIgnoreCase) ||
+                        content.Contains("https://v.redd.it/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new UnsupportedPageContentException("Reddit videos can't be downloaded");
+                    }
+
+                    // TODO: "normal" links not hosted by reddit
                     throw new InvalidOperationException("No image links found");
+                }
 
                 return result;
             }

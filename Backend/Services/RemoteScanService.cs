@@ -356,6 +356,19 @@ public sealed class RemoteScanService : IRemoteScanService, IRemoteDownloadProvi
             {
                 throw;
             }
+            catch (UnsupportedPageContentException ex)
+            {
+                // Retrying won't help with content that can't be downloaded
+                await RecordEventAsync(new RemoteScanEvent
+                {
+                    EventType = "scan-failed",
+                    ImageUrl = pageRequest.HtmlUrl,
+                    ReferrerUrl = pageRequest.Referrer,
+                    Detail = ex.Message,
+                    Attempt = attempt,
+                }, cancellation);
+                throw;
+            }
             // Use normal retry logic, in case a browser scan fails, but it might still be able to handle a later request
             /*catch (BrowserPageScanException ex)
             {
