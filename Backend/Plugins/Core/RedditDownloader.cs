@@ -17,11 +17,18 @@ namespace Backend.Plugins.Core;
 public class RedditDownloader : IRemoteDownloadPlugin
 {
     private Regex SubredditPageRegex { get; } = new(
-        @"https:\/\/www\.reddit\.com\/r\/(\w+)\/(?!comments)\w+\/$", RegexOptions.Compiled,
+        @"https:\/\/www\.reddit\.com\/r\/(\w+)\/(?:(?!comments)\w+\/(?:\?.+)?)?$", RegexOptions.Compiled,
         TimeSpan.FromSeconds(1));
 
     private Regex ContentPageRegex { get; } = new(
         @"https:\/\/www\.reddit\.com\/r\/(\w+)\/comments\/(\w+)\/.+\/.*", RegexOptions.Compiled,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>
+    ///   Matches the endpoint the subreddit feed uses to dynamically load more posts when scrolling
+    /// </summary>
+    private Regex MorePostsRegex { get; } = new(
+        @"https:\/\/www\.reddit\.com\/svc\/shreddit\/community-more-posts\/\w+\/\?.+", RegexOptions.Compiled,
         TimeSpan.FromSeconds(1));
 
     private Regex RedditHostedImageRegex { get; } = new(
@@ -32,6 +39,14 @@ public class RedditDownloader : IRemoteDownloadPlugin
         @".*preview\.redd\.it\/.*", RegexOptions.Compiled,
         TimeSpan.FromSeconds(1));
 
+    /// <summary>
+    ///   Minimum random delay before loading more posts. This is quite long to both appear more like a real user
+    ///   and to give the user time to stop the scan once they have seen enough.
+    /// </summary>
+    private static readonly TimeSpan MinMorePostsDelay = TimeSpan.FromSeconds(2);
+
+    private static readonly TimeSpan MaxMorePostsDelay = TimeSpan.FromSeconds(10);
+
     private readonly ILogger logger;
 
     public RedditDownloader(IServiceProvider serviceProvider)
@@ -41,7 +56,7 @@ public class RedditDownloader : IRemoteDownloadPlugin
 
     public string Name => "Reddit";
 
-    public string Version => "0.1.0";
+    public string Version => "0.2.0";
 
     public Task OnStart(IPluginRegistry registry)
     {
@@ -92,7 +107,7 @@ public class RedditDownloader : IRemoteDownloadPlugin
             if (ContentPageRegex.IsMatch(htmlUrl))
                 return Task.FromResult(UrlInformation.ContentPage);
 
-            if (SubredditPageRegex.IsMatch(htmlUrl))
+            if (SubredditPageRegex.IsMatch(htmlUrl) || MorePostsRegex.IsMatch(htmlUrl))
                 return Task.FromResult(UrlInformation.GalleryPage);
         }
 
@@ -131,9 +146,15 @@ public class RedditDownloader : IRemoteDownloadPlugin
             case UrlInformation.GalleryPage or UrlInformation.Gallery:
             {
                 var result = new PageScanResult();
-                int contentPages = 0;
+                var isMorePostsPage = MorePostsRegex.IsMatch(request.HtmlUrl);
 
-                foreach (var contentLink in GetRedditContentLinkElements(document))
+                // When loading more posts, the browser uses the subreddit page as the referrer, so keep using that
+                var feedPageUrl = isMorePostsPage && !string.IsNullOrEmpty(request.Referrer)
+                    ? request.Referrer
+                    : request.HtmlUrl;
+
+                foreach (var contentLink in GetRedditContentLinkElements(document, GetSubredditName(request.HtmlUrl),
+                             !isMorePostsPage))
                 {
                     var canonical = ConvertToCanonicalUrl(contentLink.Href);
 
@@ -143,7 +164,7 @@ public class RedditDownloader : IRemoteDownloadPlugin
 
                     result.Subpages.Add(new RemoteDownloadRequest
                     {
-                        Referrer = request.HtmlUrl,
+                        Referrer = feedPageUrl,
                         PageUrl = contentLink.Href,
                         CanonicalUrl = canonical,
                         ImpersonationHeaders = request.ImpersonationHeaders.CloneShallow(),
@@ -154,8 +175,32 @@ public class RedditDownloader : IRemoteDownloadPlugin
                         // TODO: thumbnail support?
                         // Thumbnail = GetThumbnailForContentPage(contentLink),
                     });
+                }
 
-                    ++contentPages;
+                var contentPages = result.Subpages.Count;
+
+                foreach (var morePostsUrl in GetMorePostsUrls(document, request.HtmlUrl))
+                {
+                    if (result.Subpages.Any(s => s.PageUrl == morePostsUrl))
+                        continue;
+
+                    result.Subpages.Add(new RemoteDownloadRequest
+                    {
+                        Referrer = feedPageUrl,
+                        PageUrl = morePostsUrl,
+                        CanonicalUrl = ConvertToCanonicalUrl(morePostsUrl),
+                        ImpersonationHeaders = request.ImpersonationHeaders.CloneShallow(),
+                        TargetImportSection = request.TargetImportSection,
+                        Cookies = request.Cookies.CloneShallow(),
+                        Enriched = true,
+                    });
+                }
+
+                // Delay loading more posts like a user scrolling would, and to give time to stop the scan
+                if (result.Subpages.Count > contentPages)
+                {
+                    result.AdditionalWaitTime = MinMorePostsDelay +
+                                                (MaxMorePostsDelay - MinMorePostsDelay) * Random.Shared.NextDouble();
                 }
 
                 logger.LogInformation(
@@ -209,7 +254,35 @@ public class RedditDownloader : IRemoteDownloadPlugin
         }
     }
 
-    private List<IHtmlAnchorElement> GetRedditContentLinkElements(IDocument document)
+    /// <summary>
+    ///   Gets the subreddit name from a subreddit page or a more posts URL
+    /// </summary>
+    /// <returns>The subreddit name or null if unknown</returns>
+    private string? GetSubredditName(string url)
+    {
+        var match = SubredditPageRegex.Match(url);
+        if (match.Success)
+            return match.Groups[1].Value;
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return null;
+
+        var name = System.Web.HttpUtility.ParseQueryString(uri.Query)["name"];
+        return string.IsNullOrEmpty(name) ? null : name;
+    }
+
+    /// <summary>
+    ///   Finds the links to posts in a subreddit feed
+    /// </summary>
+    /// <param name="document">Page to look in</param>
+    /// <param name="subredditName">
+    ///   If not null, only links to posts in this subreddit are accepted. This skips duplicate fetches of
+    ///   crossposts's original posts, as the crosspost itself also contains the content.
+    /// </param>
+    /// <param name="requireLinks">If true, throws when nothing is found</param>
+    /// <returns>The found links</returns>
+    private List<IHtmlAnchorElement> GetRedditContentLinkElements(IDocument document, string? subredditName,
+        bool requireLinks)
     {
         var result = new List<IHtmlAnchorElement>();
 
@@ -218,19 +291,54 @@ public class RedditDownloader : IRemoteDownloadPlugin
             if (string.IsNullOrEmpty(tagLink.Href))
                 continue;
 
-            if (ContentPageRegex.IsMatch(tagLink.Href))
-            {
-                // We want to skip pinned items.
-                // If any parent element has the class "community-highlight-carousel" then it is one.
-                if (tagLink.Ancestors<IElement>().Any(a => a.ClassList.Contains("community-highlight-carousel")))
-                    continue;
+            var match = ContentPageRegex.Match(tagLink.Href);
+            if (!match.Success)
+                continue;
 
-                result.Add(tagLink);
+            if (subredditName != null &&
+                !string.Equals(match.Groups[1].Value, subredditName, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
             }
+
+            // We want to skip pinned items.
+            // If any parent element has the class "community-highlight-carousel" then it is one.
+            if (tagLink.Ancestors<IElement>().Any(a => a.ClassList.Contains("community-highlight-carousel")))
+                continue;
+
+            result.Add(tagLink);
         }
 
-        if (result.Count < 1)
+        if (requireLinks && result.Count < 1)
             throw new InvalidOperationException("No content page links found");
+
+        return result;
+    }
+
+    /// <summary>
+    ///   Finds the "faceplate-partial" elements the feed uses to load more posts when the user scrolls to the end.
+    /// </summary>
+    /// <param name="document">Page to look in</param>
+    /// <param name="pageUrl">Url of the page to resolve relative URLs against</param>
+    /// <returns>Absolute URLs to load more posts from</returns>
+    private List<string> GetMorePostsUrls(IDocument document, string pageUrl)
+    {
+        var result = new List<string>();
+        var baseUri = new Uri(pageUrl);
+
+        foreach (var partial in document.QuerySelectorAll("faceplate-partial[src]"))
+        {
+            var source = partial.GetAttribute("src");
+            if (string.IsNullOrWhiteSpace(source))
+                continue;
+
+            if (!Uri.TryCreate(baseUri, source, out var resolved))
+                continue;
+
+            var url = resolved.AbsoluteUri;
+            if (MorePostsRegex.IsMatch(url))
+                result.Add(url);
+        }
 
         return result;
     }
