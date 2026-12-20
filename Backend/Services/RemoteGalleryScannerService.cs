@@ -426,6 +426,20 @@ public sealed class RemoteGalleryScannerService : IRemoteGalleryScannerService, 
             }
 
             var page = state.PendingPages[0];
+
+            if (state.WaitBeforeNextGalleryPage > TimeSpan.Zero && !await IsContentPageAsync(page, cancellationToken))
+            {
+                var wait = state.WaitBeforeNextGalleryPage;
+                logger.LogInformation("Waiting {Seconds:F1}s before scanning {Url} for remote gallery {GalleryId}",
+                    wait.TotalSeconds, page.HtmlUrl, galleryId);
+                await Task.Delay(wait, cancellationToken);
+
+                // Clear the wait and re-check the gallery state, as the scan may have been paused or deleted while
+                // waiting
+                await ClearGalleryPageWaitAsync(galleryId);
+                continue;
+            }
+
             gallery.CurrentlyScannedUrl = page.HtmlUrl;
             await database.SaveScannedCollectionAsync(gallery);
 
@@ -465,9 +479,37 @@ public sealed class RemoteGalleryScannerService : IRemoteGalleryScannerService, 
                 ImageUrl = page.HtmlUrl,
                 ReferrerUrl = page.Referrer,
             }, cancellationToken);
+        }
+    }
 
-            if (result.AdditionalWaitTime > TimeSpan.Zero)
-                await Task.Delay(result.AdditionalWaitTime, cancellationToken);
+    private async Task<bool> IsContentPageAsync(RemoteDownloadRequest page, CancellationToken cancellationToken)
+    {
+        var plugin = await FindGalleryPluginAsync(page, cancellationToken);
+        if (plugin == null)
+            return false;
+
+        return IsContentPage(await plugin.InspectWebsiteRequest(page, downloadProvider, cancellationToken));
+    }
+
+    private async Task ClearGalleryPageWaitAsync(long galleryId)
+    {
+        using var scope = serviceScopeFactory.CreateScope();
+        var database = scope.ServiceProvider.GetRequiredService<IDatabaseService>();
+        var gallery = await database.GetScannedCollectionAsync(galleryId);
+        if (gallery == null)
+            return;
+
+        var state = DeserializeState(gallery.ScannerState);
+        state.WaitBeforeNextGalleryPage = TimeSpan.Zero;
+        gallery.ScannerState = JsonSerializer.Serialize(state);
+
+        try
+        {
+            await database.SaveScannedCollectionAsync(gallery);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            logger.LogWarning("Failed to clear gallery page wait for remote gallery {GalleryId}", galleryId);
         }
     }
 
@@ -536,6 +578,9 @@ public sealed class RemoteGalleryScannerService : IRemoteGalleryScannerService, 
         state.PendingPages = orderedPages
             .Select(candidate => candidate.Page)
             .ToList();
+
+        if (result.AdditionalWaitTime > state.WaitBeforeNextGalleryPage)
+            state.WaitBeforeNextGalleryPage = result.AdditionalWaitTime;
 
         foreach (var content in result.Content)
         {
@@ -721,6 +766,12 @@ public sealed class RemoteGalleryScannerService : IRemoteGalleryScannerService, 
     {
         public List<RemoteDownloadRequest> PendingPages { get; set; } = new();
         public HashSet<string> SeenUrls { get; set; } = new(StringComparer.Ordinal);
+
+        /// <summary>
+        ///   Delay requested by a plugin (<see cref="PageScanResult.AdditionalWaitTime"/>) to wait before the next
+        ///   gallery page is scanned
+        /// </summary>
+        public TimeSpan WaitBeforeNextGalleryPage { get; set; }
     }
 
     private sealed record GalleryAcceptRequest(long GalleryId, string Name, long[]? MediaIds);

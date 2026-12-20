@@ -85,7 +85,9 @@ public interface IRemoteDownloadProvider
 public class PageScanResult
 {
     /// <summary>
-    ///   Additional delay requested by the website plugin before another page is scanned.
+    ///   Additional delay requested by the website plugin before the next gallery page (i.e. not a content page) is
+    ///   scanned. As content pages are usually scanned first, this delay happens after those, right before the next
+    ///   gallery page request. This gives the user time to stop the scan before more gallery pages are fetched.
     /// </summary>
     public TimeSpan AdditionalWaitTime { get; set; }
 
