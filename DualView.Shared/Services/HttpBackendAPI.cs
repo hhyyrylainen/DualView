@@ -157,9 +157,11 @@ public class HttpBackendAPI : IBackendAPI
         return await response.Content.ReadFromJsonAsync<long>();
     }
 
-    public async Task<long> StartImportSectionVisualSimilaritySort(long sectionId)
+    public async Task<long> StartImportSectionVisualSimilaritySort(long sectionId,
+        VisualSimilaritySortMode mode = VisualSimilaritySortMode.Paired)
     {
-        var response = await HttpClient.PostAsync($"api/v1/uploadSection/{sectionId}/sortByVisualSimilarity", null);
+        var response = await HttpClient.PostAsync(
+            $"api/v1/uploadSection/{sectionId}/sortByVisualSimilarity?mode={mode}", null);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<long>();
     }

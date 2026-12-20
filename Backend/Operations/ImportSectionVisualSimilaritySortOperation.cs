@@ -1,5 +1,6 @@
 using Backend.Models;
 using Backend.Services;
+using Backend.Utilities;
 using DualView.Shared.Models;
 using DualView.Shared.Models.Enums;
 using ImageMagick;
@@ -11,6 +12,7 @@ namespace Backend.Operations;
 public sealed class ImportSectionVisualSimilaritySortOperation : BaseOperationWithItemCount
 {
     private readonly long sectionId;
+    private readonly VisualSimilaritySortMode mode;
     private readonly List<MediaFile> mediaItems = new();
     private readonly List<SimilarityImage> images = new();
 
@@ -21,13 +23,16 @@ public sealed class ImportSectionVisualSimilaritySortOperation : BaseOperationWi
     private int similarityImageIndex;
     private bool orderSaved;
 
-    public ImportSectionVisualSimilaritySortOperation(long id, long sectionId, ILogger logger,
-        IServiceScopeFactory scopeFactory) : base(id, logger, scopeFactory)
+    public ImportSectionVisualSimilaritySortOperation(long id, long sectionId,
+        VisualSimilaritySortMode mode, ILogger logger, IServiceScopeFactory scopeFactory) : base(id, logger, scopeFactory)
     {
         this.sectionId = sectionId;
+        this.mode = mode;
     }
 
-    public override string Name => "Sort import section by visual similarity";
+    public override string Name => mode == VisualSimilaritySortMode.Grouped
+        ? "Sort import section by visual similarity (grouped)"
+        : "Sort import section by visual similarity";
 
     public override OperationStatusUpdate GetStatusUpdate()
     {
@@ -119,41 +124,9 @@ public sealed class ImportSectionVisualSimilaritySortOperation : BaseOperationWi
 
     private List<long> BuildSortedImageIds()
     {
-        var remaining = new HashSet<int>(Enumerable.Range(0, images.Count));
-        var sortedIds = new List<long>(images.Count);
-
-        while (remaining.Count >= 2)
-        {
-            var bestFirst = -1;
-            var bestSecond = -1;
-            var bestScore = double.PositiveInfinity;
-            foreach (var first in remaining)
-            {
-                foreach (var second in remaining)
-                {
-                    if (first >= second)
-                        continue;
-
-                    var score = similarityScores[first, second];
-                    if (score < bestScore || (score.Equals(bestScore) && (first < bestFirst || bestFirst < 0)))
-                    {
-                        bestFirst = first;
-                        bestSecond = second;
-                        bestScore = score;
-                    }
-                }
-            }
-
-            sortedIds.Add(images[bestFirst].MediaId);
-            sortedIds.Add(images[bestSecond].MediaId);
-            remaining.Remove(bestFirst);
-            remaining.Remove(bestSecond);
-        }
-
-        if (remaining.Count == 1)
-            sortedIds.Add(images[remaining.Single()].MediaId);
-
-        return sortedIds;
+        return VisualSimilarityOrdering.BuildOrder(similarityScores, mode)
+            .Select(index => images[index].MediaId)
+            .ToList();
     }
 
     private void DisposeImages()

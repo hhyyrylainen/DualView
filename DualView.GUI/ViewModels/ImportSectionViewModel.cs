@@ -9,6 +9,7 @@ using Avalonia.Threading;
 using DualView.GUI.Models;
 using DualView.GUI.Services;
 using DualView.Shared.Models.DTO;
+using DualView.Shared.Models.Enums;
 using DualView.Shared.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -536,14 +537,24 @@ public sealed class ImportSectionViewModel : ViewModelBase, IDisposable
         }
     }
 
-    public async Task SortByVisualSimilarityAsync()
+    public Task SortByVisualSimilarityAsync()
+    {
+        return SortByVisualSimilarityWithModeAsync(VisualSimilaritySortMode.Paired);
+    }
+
+    public Task SortByVisualSimilarityGroupedAsync()
+    {
+        return SortByVisualSimilarityWithModeAsync(VisualSimilaritySortMode.Grouped);
+    }
+
+    public async Task SortByVisualSimilarityWithModeAsync(VisualSimilaritySortMode mode)
     {
         if (backendAPI == null || windowService == null || Media.Count < 2)
             return;
 
         try
         {
-            var operationId = await backendAPI.StartImportSectionVisualSimilaritySort(id);
+            var operationId = await backendAPI.StartImportSectionVisualSimilaritySort(id, mode);
             windowService.ShowOperationStatus(operationId);
         }
         catch (Exception ex)

@@ -3,6 +3,7 @@ using Backend.Services;
 using Microsoft.AspNetCore.Mvc;
 using DualView.Shared.Requests;
 using DualView.Shared.Models.DTO;
+using DualView.Shared.Models.Enums;
 
 namespace DualView.Server.Controllers;
 
@@ -90,9 +91,10 @@ public class UploadSectionController : Controller
     }
 
     [HttpPost("{sectionId:long}/sortByVisualSimilarity")]
-    public async Task<ActionResult<long>> SortByVisualSimilarity([Required] long sectionId)
+    public async Task<ActionResult<long>> SortByVisualSimilarity([Required] long sectionId,
+        [FromQuery] VisualSimilaritySortMode mode = VisualSimilaritySortMode.Paired)
     {
-        return await importSectionSimilarityService.StartSortByVisualSimilarity(sectionId);
+        return await importSectionSimilarityService.StartSortByVisualSimilarity(sectionId, mode);
     }
 
     [HttpGet("targetNames")]

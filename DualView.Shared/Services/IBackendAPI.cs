@@ -40,7 +40,8 @@ public interface IBackendAPI
     public Task AcceptScannedCollectionAsync(long id, string name, List<long> mediaIds);
     public Task<long> StartCollectionVisualSimilaritySort(long collectionId);
     public Task<long> StartCollectionVisualSimilaritySort(long collectionId, IReadOnlyList<long> selectedImageIds);
-    public Task<long> StartImportSectionVisualSimilaritySort(long sectionId);
+    public Task<long> StartImportSectionVisualSimilaritySort(long sectionId,
+        VisualSimilaritySortMode mode = VisualSimilaritySortMode.Paired);
     public Task<List<long>> GetCollectionVisualSimilarityOrder(long operationId);
 
     // Maintenance
