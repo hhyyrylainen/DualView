@@ -48,6 +48,13 @@ public interface IBackendAPI
     public Task<long> StartCollectionVisualSimilaritySort(long collectionId, IReadOnlyList<long> selectedImageIds);
     public Task<long> StartImportSectionVisualSimilaritySort(long sectionId,
         VisualSimilaritySortMode mode = VisualSimilaritySortMode.Paired);
+
+    /// <summary>
+    ///   Gets the groups the latest visual similarity sort of an import section created
+    /// </summary>
+    /// <returns>The groups or null if the server doesn't have group info for the section</returns>
+    public Task<VisualSimilarityGroupsDTO?> GetImportSectionSimilarityGroups(long sectionId);
+
     public Task<List<long>> GetCollectionVisualSimilarityOrder(long operationId);
 
     // Maintenance

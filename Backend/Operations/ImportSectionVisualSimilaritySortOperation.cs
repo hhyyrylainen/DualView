@@ -2,6 +2,7 @@ using Backend.Models;
 using Backend.Services;
 using Backend.Utilities;
 using DualView.Shared.Models;
+using DualView.Shared.Models.DTO;
 using DualView.Shared.Models.Enums;
 using ImageMagick;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,6 +14,7 @@ public sealed class ImportSectionVisualSimilaritySortOperation : BaseOperationWi
 {
     private readonly long sectionId;
     private readonly VisualSimilaritySortMode mode;
+    private readonly Action<long, VisualSimilarityGroupsDTO>? onGroupsCreated;
     private readonly List<MediaFile> mediaItems = new();
     private readonly List<SimilarityImage> images = new();
 
@@ -24,10 +26,12 @@ public sealed class ImportSectionVisualSimilaritySortOperation : BaseOperationWi
     private bool orderSaved;
 
     public ImportSectionVisualSimilaritySortOperation(long id, long sectionId,
-        VisualSimilaritySortMode mode, ILogger logger, IServiceScopeFactory scopeFactory) : base(id, logger, scopeFactory)
+        VisualSimilaritySortMode mode, ILogger logger, IServiceScopeFactory scopeFactory,
+        Action<long, VisualSimilarityGroupsDTO>? onGroupsCreated = null) : base(id, logger, scopeFactory)
     {
         this.sectionId = sectionId;
         this.mode = mode;
+        this.onGroupsCreated = onGroupsCreated;
     }
 
     public override string Name => mode == VisualSimilaritySortMode.Grouped
@@ -97,8 +101,14 @@ public sealed class ImportSectionVisualSimilaritySortOperation : BaseOperationWi
             return true;
         }
 
+        var groups = BuildGroups();
+
+        // Groups are published before reordering so that clients refreshing due to the reorder can see them
+        onGroupsCreated?.Invoke(sectionId, groups);
+
         var databaseService = CreatedScope.ServiceProvider.GetRequiredService<IDatabaseService>();
-        await databaseService.ReorderUploadSectionAsync(sectionId, BuildSortedImageIds());
+        await databaseService.ReorderUploadSectionAsync(sectionId,
+            groups.Groups.SelectMany(group => group.MediaIds).ToList());
         orderSaved = true;
         DisposeImages();
         return false;
@@ -122,11 +132,22 @@ public sealed class ImportSectionVisualSimilaritySortOperation : BaseOperationWi
         }
     }
 
-    private List<long> BuildSortedImageIds()
+    private VisualSimilarityGroupsDTO BuildGroups()
     {
-        return VisualSimilarityOrdering.BuildOrder(similarityScores, mode)
-            .Select(index => images[index].MediaId)
-            .ToList();
+        return new VisualSimilarityGroupsDTO
+        {
+            Mode = mode,
+            MedianScore = VisualSimilarityOrdering.CalculateMedianScore(similarityScores),
+            Groups = VisualSimilarityOrdering.BuildGroups(similarityScores, mode)
+                .Select(group => new VisualSimilarityGroupDTO
+                {
+                    MediaIds = group.Items.Select(index => images[index].MediaId).ToList(),
+                    BiggestLinkScore = group.BiggestLinkScore,
+                    RejectedCandidateScore = group.RejectedCandidateScore,
+                    RejectedCandidateThreshold = group.RejectedCandidateThreshold,
+                })
+                .ToList(),
+        };
     }
 
     private void DisposeImages()

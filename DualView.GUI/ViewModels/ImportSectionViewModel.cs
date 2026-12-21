@@ -38,6 +38,8 @@ public sealed class ImportSectionViewModel : ViewModelBase, IDisposable
     private CancellationTokenSource? nameSaveCancellation;
     private CancellationTokenSource? folderPathInitializationCancellation;
     private CancellationTokenSource? importStatusCancellation;
+    private CancellationTokenSource? similarityGroupsCancellation;
+    private VisualSimilarityGroupsDTO? similarityGroups;
     private bool isInitialized;
     private bool disposed;
     private int folderPathInitializationCount;
@@ -311,6 +313,27 @@ public sealed class ImportSectionViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref field, value);
     }
 
+    /// <summary>
+    ///   When true, markers are drawn between the groups the latest visual similarity sort created
+    /// </summary>
+    public bool ShowSimilarityGroups
+    {
+        get;
+        set
+        {
+            if (SetProperty(ref field, value))
+                UpdateSimilarityGroupMarkers();
+        }
+    } = true;
+
+    public bool HasSimilarityGroups => similarityGroups != null;
+
+    public string? SimilarityGroupsText
+    {
+        get;
+        private set => SetProperty(ref field, value);
+    }
+
     public bool IsMediaSelected(long mediaId)
     {
         return Media.FirstOrDefault(item => GetMediaId(item) == mediaId)?.Selected ?? false;
@@ -485,6 +508,7 @@ public sealed class ImportSectionViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(ImageCount));
         OnPropertyChanged(nameof(SelectedCount));
         UpdateSelectedImageViewer();
+        UpdateSimilarityGroupMarkers();
     }
 
     public void DeselectAll()
@@ -530,6 +554,8 @@ public sealed class ImportSectionViewModel : ViewModelBase, IDisposable
                 if (currentIndex != index)
                     Media.Move(currentIndex, index);
             }
+
+            UpdateSimilarityGroupMarkers();
         }
         catch (Exception ex)
         {
@@ -556,11 +582,24 @@ public sealed class ImportSectionViewModel : ViewModelBase, IDisposable
         {
             var operationId = await backendAPI.StartImportSectionVisualSimilaritySort(id, mode);
             windowService.ShowOperationStatus(operationId);
+            _ = WaitForSimilarityGroupsAsync(operationId);
         }
         catch (Exception ex)
         {
             windowService.ShowErrorWindow("Failed to sort import section", ex);
         }
+    }
+
+    /// <summary>
+    ///   Removes the similarity group markers until the next visual similarity sort
+    /// </summary>
+    public void ClearSimilarityGroups()
+    {
+        CancelSimilarityGroupsWait();
+        similarityGroups = null;
+        SimilarityGroupsText = null;
+        OnPropertyChanged(nameof(HasSimilarityGroups));
+        UpdateSimilarityGroupMarkers();
     }
 
     public async Task MoveMediaAsync(ImportMediaDragData dragData, int index, bool copy)
@@ -682,6 +721,7 @@ public sealed class ImportSectionViewModel : ViewModelBase, IDisposable
         DisposeSelectedImageViewer();
         CancelNameSave();
         CancelImportStatus();
+        CancelSimilarityGroupsWait();
 
         try
         {
@@ -852,6 +892,144 @@ public sealed class ImportSectionViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(ImageCount));
         OnPropertyChanged(nameof(SelectedCount));
         UpdateSelectedImageViewer();
+        UpdateSimilarityGroupMarkers();
+    }
+
+    private async Task WaitForSimilarityGroupsAsync(long operationId)
+    {
+        if (backendAPI == null)
+            return;
+
+        CancelSimilarityGroupsWait();
+        var cancellation = new CancellationTokenSource();
+        similarityGroupsCancellation = cancellation;
+        var cancellationToken = cancellation.Token;
+
+        try
+        {
+            while (true)
+            {
+                var status = await backendAPI.GetOperationStatus(operationId);
+
+                // A lost operation is also an error, in which case the groups may still have been stored
+                if (status.Completed || status.Error)
+                    break;
+
+                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+            }
+
+            var groups = await backendAPI.GetImportSectionSimilarityGroups(id);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (disposed || cancellationToken.IsCancellationRequested)
+                    return;
+
+                similarityGroups = groups;
+                SimilarityGroupsText = groups != null ? FormatSimilarityGroupsSummary(groups) : null;
+                OnPropertyChanged(nameof(HasSimilarityGroups));
+                UpdateSimilarityGroupMarkers();
+            });
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex, "Failed to get visual similarity groups for import section {SectionId}", id);
+        }
+    }
+
+    private void CancelSimilarityGroupsWait()
+    {
+        try
+        {
+            similarityGroupsCancellation?.Cancel();
+            similarityGroupsCancellation?.Dispose();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Ignore if already disposed
+        }
+
+        similarityGroupsCancellation = null;
+    }
+
+    /// <summary>
+    ///   Marks the items after which a similarity group ends. This is based on the current item order so the markers
+    ///   stay correct even if items are moved after sorting.
+    /// </summary>
+    private void UpdateSimilarityGroupMarkers()
+    {
+        if (similarityGroups == null || !ShowSimilarityGroups)
+        {
+            foreach (var viewer in Media)
+            {
+                viewer.IsGroupEnd = false;
+                viewer.GroupInfo = null;
+            }
+
+            return;
+        }
+
+        var groupOfMedia = new Dictionary<long, int>();
+        for (var groupIndex = 0; groupIndex < similarityGroups.Groups.Count; ++groupIndex)
+        {
+            foreach (var mediaId in similarityGroups.Groups[groupIndex].MediaIds)
+                groupOfMedia[mediaId] = groupIndex;
+        }
+
+        for (var index = 0; index < Media.Count; ++index)
+        {
+            var viewer = Media[index];
+            var group = groupOfMedia.GetValueOrDefault(GetMediaId(viewer), -1);
+
+            // Items not part of any group (for example added after sorting) are separated from everything
+            var isLast = index == Media.Count - 1;
+            var groupEnds = !isLast && (group < 0 ||
+                group != groupOfMedia.GetValueOrDefault(GetMediaId(Media[index + 1]), -1));
+
+            viewer.IsGroupEnd = groupEnds;
+            viewer.GroupInfo = group >= 0
+                ? FormatSimilarityGroupInfo(similarityGroups, group)
+                : "Not part of any similarity group";
+        }
+    }
+
+    private static string FormatSimilarityGroupsSummary(VisualSimilarityGroupsDTO groups)
+    {
+        var sizes = groups.Groups
+            .GroupBy(g => g.MediaIds.Count)
+            .OrderByDescending(g => g.Key)
+            .Select(g => $"{g.Key}×{g.Count()}");
+
+        return $"Similarity groups ({groups.Mode}): {groups.Groups.Count} groups, sizes {string.Join(", ", sizes)}, " +
+            $"median score {groups.MedianScore:0.#####}";
+    }
+
+    private static string FormatSimilarityGroupInfo(VisualSimilarityGroupsDTO groups, int groupIndex)
+    {
+        var group = groups.Groups[groupIndex];
+        var lines = new List<string>
+        {
+            $"Group {groupIndex + 1} of {groups.Groups.Count}: {group.MediaIds.Count} image(s)",
+        };
+
+        if (group.BiggestLinkScore != null)
+            lines.Add($"Biggest link score: {group.BiggestLinkScore:0.#####}");
+
+        if (group.RejectedCandidateScore != null)
+        {
+            lines.Add(group.MediaIds.Count == 1
+                ? $"Ungrouped, closest other ungrouped image: {group.RejectedCandidateScore:0.#####} > " +
+                $"group start threshold {group.RejectedCandidateThreshold:0.#####}"
+                : $"Stopped by next candidate: {group.RejectedCandidateScore:0.#####} > threshold " +
+                $"{group.RejectedCandidateThreshold:0.#####}");
+        }
+
+        lines.Add($"Median score: {groups.MedianScore:0.#####}");
+        return string.Join(Environment.NewLine, lines);
     }
 
     private MediaViewerViewModel CreateMediaViewer(MediaFileDTO media)

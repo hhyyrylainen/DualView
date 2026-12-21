@@ -43,6 +43,21 @@ public class VisualSimilarityOrderingTests
     }
 
     [Fact]
+    public void GroupedMode_LeavesUnrelatedImagesUngroupedInOriginalOrder()
+    {
+        var scores = CreateSequenceScores();
+
+        var groups = VisualSimilarityOrdering.BuildGroups(scores, VisualSimilaritySortMode.Grouped);
+
+        Assert.Equal(1 + ImageCount - Sequence.Length, groups.Count);
+        Assert.All(groups.Skip(1), group => Assert.Single(group.Items));
+
+        var unrelated = Enumerable.Range(0, ImageCount).Where(i => !Sequence.Contains(i)).ToList();
+        Assert.Equal(unrelated, groups.Skip(1).Select(group => group.Items[0]));
+        Assert.All(groups.Skip(1), group => Assert.True(group.RejectedCandidateScore > group.RejectedCandidateThreshold));
+    }
+
+    [Fact]
     public void PairedMode_SplitsSequenceOfFiveIntoPairsAndLeftover()
     {
         var scores = CreateSequenceScores();
@@ -54,6 +69,34 @@ public class VisualSimilarityOrderingTests
         // Two pairs of the sequence are placed first and the fifth one ends up elsewhere
         Assert.All(order.Take(4), index => Assert.Contains(index, Sequence));
         Assert.DoesNotContain(order[4], Sequence);
+    }
+
+    [Fact]
+    public void GroupedMode_ReportsSequenceAsFirstGroupWithRejectedCandidate()
+    {
+        var scores = CreateSequenceScores();
+
+        var groups = VisualSimilarityOrdering.BuildGroups(scores, VisualSimilaritySortMode.Grouped);
+
+        Assert.Equal(Sequence.OrderBy(i => i), groups[0].Items.OrderBy(i => i));
+        Assert.NotNull(groups[0].BiggestLinkScore);
+        Assert.NotNull(groups[0].RejectedCandidateScore);
+        Assert.True(groups[0].RejectedCandidateScore > groups[0].RejectedCandidateThreshold);
+    }
+
+    [Theory]
+    [InlineData(VisualSimilaritySortMode.Paired)]
+    [InlineData(VisualSimilaritySortMode.Grouped)]
+    public void BuildGroups_ConcatenatedMatchesOrder(VisualSimilaritySortMode mode)
+    {
+        var scores = CreateSequenceScores();
+
+        var groups = VisualSimilarityOrdering.BuildGroups(scores, mode);
+
+        Assert.Equal(VisualSimilarityOrdering.BuildOrder(scores, mode), groups.SelectMany(g => g.Items));
+        Assert.All(groups, group => Assert.NotEmpty(group.Items));
+        if (mode == VisualSimilaritySortMode.Paired)
+            Assert.All(groups, group => Assert.InRange(group.Items.Count, 1, 2));
     }
 
     [Theory]

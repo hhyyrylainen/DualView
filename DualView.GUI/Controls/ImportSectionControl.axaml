@@ -83,6 +83,15 @@
                         <CheckBox IsChecked="{Binding BigPreviewImages}">Big Previews</CheckBox>
                         <CheckBox IsChecked="{Binding AutoDeselectAfterImport}">Auto deselect after import</CheckBox>
                         <CheckBox IsChecked="{Binding ShowImageTagEditor}">Edit Image Tags</CheckBox>
+                        <CheckBox IsChecked="{Binding ShowSimilarityGroups}" IsVisible="{Binding HasSimilarityGroups}"
+                                  ToolTip.Tip="Draws a marker after each group the last visual similarity sort created. Hover a marker for group details.">
+                            Show similarity groups
+                        </CheckBox>
+                        <Button Command="{Binding ClearSimilarityGroups}" IsVisible="{Binding HasSimilarityGroups}">
+                            Clear groups
+                        </Button>
+                        <TextBlock Text="{Binding SimilarityGroupsText}" IsVisible="{Binding HasSimilarityGroups}"
+                                   VerticalAlignment="Center" TextWrapping="Wrap" />
                     </WrapPanel>
                     <ScrollViewer Grid.Column="0" x:Name="ImagesScrollViewer" Grid.Row="2"
                                   Grid.ColumnSpan="{Binding ImageListColumnSpan}">

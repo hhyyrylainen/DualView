@@ -97,6 +97,19 @@ public class UploadSectionController : Controller
         return await importSectionSimilarityService.StartSortByVisualSimilarity(sectionId, mode);
     }
 
+    [HttpGet("{sectionId:long}/similarityGroups")]
+    public ActionResult<VisualSimilarityGroupsDTO?> GetSimilarityGroups([Required] long sectionId)
+    {
+        var groups = importSectionSimilarityService.GetLastSimilarityGroups(sectionId);
+        if (groups == null)
+        {
+            // To make fetch work
+            return Json(null);
+        }
+
+        return groups;
+    }
+
     [HttpGet("targetNames")]
     public async Task<ActionResult<List<string>>> GetTargetNames([FromQuery] string search, [FromQuery] int limit = 100)
     {

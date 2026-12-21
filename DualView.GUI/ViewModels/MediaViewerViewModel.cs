@@ -129,6 +129,24 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref field, value);
     }
 
+    /// <summary>
+    ///   When true a group separator marker is shown after this item (used by visual similarity sorting)
+    /// </summary>
+    public bool IsGroupEnd
+    {
+        get;
+        set => SetProperty(ref field, value);
+    }
+
+    /// <summary>
+    ///   Info about the group this item ends, shown as a tooltip on the group marker
+    /// </summary>
+    public string? GroupInfo
+    {
+        get;
+        set => SetProperty(ref field, value);
+    }
+
     public void SetDragTarget(bool insertAfter)
     {
         IsDragTargetBefore = !insertAfter;

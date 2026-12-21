@@ -177,6 +177,12 @@ public class HttpBackendAPI : IBackendAPI
         return await response.Content.ReadFromJsonAsync<long>();
     }
 
+    public async Task<VisualSimilarityGroupsDTO?> GetImportSectionSimilarityGroups(long sectionId)
+    {
+        return await HttpClient.GetFromJsonAsync<VisualSimilarityGroupsDTO?>(
+            $"api/v1/uploadSection/{sectionId}/similarityGroups");
+    }
+
     public async Task<List<long>> GetCollectionVisualSimilarityOrder(long operationId)
     {
         return await HttpClient.GetFromJsonAsync<List<long>>(
