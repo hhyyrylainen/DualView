@@ -26,8 +26,15 @@ public sealed class RemoteDownloadService : IRemoteDownloadService
     private readonly Channel<DownloadWorkItem> downloadQueue = Channel.CreateUnbounded<DownloadWorkItem>();
     private readonly HttpClient httpClient;
     private readonly Dictionary<string, long> recentDownloadUrls = new(StringComparer.Ordinal);
+    private readonly Lock skipLock = new();
 
     private CancellationTokenSource? cancellationTokenSource;
+
+    /// <summary>
+    ///   Cancelled to skip the remaining attempts of the download that is currently being processed
+    /// </summary>
+    private CancellationTokenSource? currentDownloadSkipSource;
+
     private Task? processingTask;
     private bool running;
 
@@ -117,6 +124,19 @@ public sealed class RemoteDownloadService : IRemoteDownloadService
         return Task.FromResult(downloadQueue.Reader.Count);
     }
 
+    public bool SkipCurrentDownloadRetries()
+    {
+        lock (skipLock)
+        {
+            if (currentDownloadSkipSource == null || currentDownloadSkipSource.IsCancellationRequested)
+                return false;
+
+            logger.LogInformation("Skipping remaining attempts of the current remote download");
+            currentDownloadSkipSource.Cancel();
+            return true;
+        }
+    }
+
     private async Task RunDownloadThreadAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
@@ -170,6 +190,15 @@ public sealed class RemoteDownloadService : IRemoteDownloadService
         CancellationToken cancellationToken)
     {
         await processingLock.WaitAsync(cancellationToken);
+
+        using var skipSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        lock (skipLock)
+            currentDownloadSkipSource = skipSource;
+
+        // Used for the actual work so that the user can skip the current item. Event recording uses the normal token
+        // so that it still works after a skip.
+        var attemptToken = skipSource.Token;
+
         try
         {
             var enrichedRequest = request;
@@ -180,11 +209,11 @@ public sealed class RemoteDownloadService : IRemoteDownloadService
                 {
                     if (!enrichmentCompleted)
                     {
-                        enrichedRequest = await remoteScanService.EnrichDownloadAsync(request, cancellationToken);
+                        enrichedRequest = await remoteScanService.EnrichDownloadAsync(request, attemptToken);
                         enrichmentCompleted = true;
                     }
 
-                    await DownloadAndImportAsync(enrichedRequest, cancellationToken);
+                    await DownloadAndImportAsync(enrichedRequest, attemptToken);
                     await remoteScanService.RecordEventAsync(new RemoteScanEvent
                     {
                         EventType = "download-succeeded",
@@ -198,8 +227,16 @@ public sealed class RemoteDownloadService : IRemoteDownloadService
                 {
                     throw;
                 }
+                catch (OperationCanceledException ex) when (attemptToken.IsCancellationRequested)
+                {
+                    return await RecordSkippedDownloadAsync(request, attempt, ex, cancellationToken);
+                }
                 catch (Exception ex)
                 {
+                    // If the user skipped this download while it was failing, then don't count it as a retry
+                    if (attemptToken.IsCancellationRequested)
+                        return await RecordSkippedDownloadAsync(request, attempt, ex, cancellationToken);
+
                     await remoteScanService.RecordEventAsync(new RemoteScanEvent
                     {
                         EventType = attempt == MaximumAttempts ? "download-failed" : "download-retry",
@@ -218,7 +255,14 @@ public sealed class RemoteDownloadService : IRemoteDownloadService
                     }
 
                     var delaySeconds = Math.Min(300, 3 * Math.Pow(2, attempt - 1));
-                    await Task.Delay(TimeSpan.FromSeconds(delaySeconds), cancellationToken);
+                    try
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(delaySeconds), attemptToken);
+                    }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        return await RecordSkippedDownloadAsync(request, attempt, ex, cancellationToken);
+                    }
                 }
             }
 
@@ -226,8 +270,29 @@ public sealed class RemoteDownloadService : IRemoteDownloadService
         }
         finally
         {
+            lock (skipLock)
+                currentDownloadSkipSource = null;
+
             processingLock.Release();
         }
+    }
+
+    private async Task<Exception> RecordSkippedDownloadAsync(RemoteDownloadRequest request, int attempt,
+        Exception lastError, CancellationToken cancellationToken)
+    {
+        logger.LogWarning("Remote download skipped by user after {Attempt} attempt(s) for {ImageUrl}", attempt,
+            request.ImageUrl);
+
+        await remoteScanService.RecordEventAsync(new RemoteScanEvent
+        {
+            EventType = "download-failed",
+            ImageUrl = request.ImageUrl,
+            ReferrerUrl = request.Referrer,
+            Detail = $"Retries skipped by user. Last error: {lastError.Message}",
+            Attempt = attempt,
+        }, cancellationToken);
+
+        return lastError;
     }
 
     private async Task DownloadAndImportAsync(RemoteDownloadRequest request, CancellationToken cancellationToken)

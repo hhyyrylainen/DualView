@@ -40,6 +40,13 @@ public interface IBackendAPI
     /// </summary>
     public Task AcknowledgeRemoteScanEvents(string? mainUrl, string? referrerUrl);
 
+    /// <summary>
+    ///   Stops retrying the remote download that is currently being processed (cancelling any wait before the next
+    ///   attempt) so that the download queue moves on immediately
+    /// </summary>
+    /// <returns>True if there was a download in progress that was skipped</returns>
+    public Task<bool> SkipCurrentRemoteDownloadRetries();
+
     public Task PauseScannedCollectionAsync(long id);
     public Task ResumeScannedCollectionAsync(long id, bool skipCurrent = false);
     public Task DeleteScannedCollectionAsync(long id);

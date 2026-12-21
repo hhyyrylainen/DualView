@@ -369,6 +369,22 @@ public class ImportWindowViewModel : ViewModelBase, IDisposable
         }
     }
 
+    public async Task SkipCurrentDownloadRetriesAsync()
+    {
+        if (backendAPI == null)
+            return;
+
+        try
+        {
+            if (!await backendAPI.SkipCurrentRemoteDownloadRetries())
+                logger?.LogInformation("No remote download was in progress to skip");
+        }
+        catch (Exception ex)
+        {
+            windowService?.ShowErrorWindow("Failed to skip current download retries", ex);
+        }
+    }
+
     public void Dispose()
     {
         if (disposed)

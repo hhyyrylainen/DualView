@@ -128,6 +128,13 @@ public class HttpBackendAPI : IBackendAPI
         await HttpResponseUtils.EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
+    public async Task<bool> SkipCurrentRemoteDownloadRetries()
+    {
+        using var response = await HttpClient.PostAsync("api/v1/remoteScan/download/skipCurrent", null);
+        await HttpResponseUtils.EnsureSuccessStatusCodeWithDescriptionAsync(response);
+        return await response.Content.ReadFromJsonAsync<bool>();
+    }
+
     public async Task PauseScannedCollectionAsync(long id)
     {
         using var response = await HttpClient.PostAsync($"api/v1/scannedCollection/{id}/pause", null);

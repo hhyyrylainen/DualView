@@ -33,4 +33,11 @@ public interface IRemoteDownloadService
     /// </summary>
     /// <returns>Length of queue</returns>
     Task<int> GetQueueLengthAsync();
+
+    /// <summary>
+    ///   Immediately stops the download that is currently being processed (including any wait before a retry)
+    ///   and moves on to the next queued download.
+    /// </summary>
+    /// <returns>True if there was a download in progress that was skipped</returns>
+    public bool SkipCurrentDownloadRetries();
 }

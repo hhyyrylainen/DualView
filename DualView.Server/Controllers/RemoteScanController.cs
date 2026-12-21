@@ -10,10 +10,12 @@ namespace DualView.Server.Controllers;
 public class RemoteScanController : Controller
 {
     private readonly IRemoteScanService remoteScanService;
+    private readonly IRemoteDownloadService remoteDownloadService;
 
-    public RemoteScanController(IRemoteScanService remoteScanService)
+    public RemoteScanController(IRemoteScanService remoteScanService, IRemoteDownloadService remoteDownloadService)
     {
         this.remoteScanService = remoteScanService;
+        this.remoteDownloadService = remoteDownloadService;
     }
 
     [HttpGet("events")]
@@ -45,5 +47,11 @@ public class RemoteScanController : Controller
     {
         await remoteScanService.ClearEventsAsync(cancellationToken);
         return Ok();
+    }
+
+    [HttpPost("download/skipCurrent")]
+    public ActionResult<bool> SkipCurrentDownload()
+    {
+        return remoteDownloadService.SkipCurrentDownloadRetries();
     }
 }
