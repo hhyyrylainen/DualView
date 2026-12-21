@@ -19,6 +19,12 @@ public static class VisualSimilarityOrdering
     public const double GroupLinkGrowthFactor = 1.25;
 
     /// <summary>
+    ///   Fraction of the median pairwise score that a pair needs to be under to start a new group. Items that can't
+    ///   start a group with anything are left as ungrouped single items.
+    /// </summary>
+    public const double GroupSeedThresholdFraction = 0.5;
+
+    /// <summary>
     ///   Builds the order of item indices
     /// </summary>
     /// <param name="scores">Symmetric matrix of difference scores between items</param>
@@ -26,59 +32,98 @@ public static class VisualSimilarityOrdering
     /// <returns>The item indices in their new order</returns>
     public static List<int> BuildOrder(double[,] scores, VisualSimilaritySortMode mode)
     {
+        return BuildGroups(scores, mode).SelectMany(group => group.Items).ToList();
+    }
+
+    /// <summary>
+    ///   Builds the groups of item indices. Concatenating the groups gives the same result as
+    ///   <see cref="BuildOrder"/>.
+    /// </summary>
+    /// <param name="scores">Symmetric matrix of difference scores between items</param>
+    /// <param name="mode">How to arrange the items</param>
+    /// <returns>The groups in their sorted order</returns>
+    public static List<SimilarityGroup> BuildGroups(double[,] scores, VisualSimilaritySortMode mode)
+    {
         if (scores.GetLength(0) != scores.GetLength(1))
             throw new ArgumentException("Score matrix must be square", nameof(scores));
 
         return mode switch
         {
-            VisualSimilaritySortMode.Paired => BuildPairedOrder(scores),
-            VisualSimilaritySortMode.Grouped => BuildGroupedOrder(scores),
+            VisualSimilaritySortMode.Paired => BuildPairedGroups(scores),
+            VisualSimilaritySortMode.Grouped => BuildGroupedGroups(scores),
             _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unknown visual similarity sort mode"),
         };
     }
 
-    private static List<int> BuildPairedOrder(double[,] scores)
+    public static double CalculateMedianScore(double[,] scores)
+    {
+        var count = scores.GetLength(0);
+        var allScores = new List<double>(count * (count - 1) / 2);
+        for (var first = 0; first < count; ++first)
+        {
+            for (var second = first + 1; second < count; ++second)
+                allScores.Add(scores[first, second]);
+        }
+
+        if (allScores.Count == 0)
+            return 0;
+
+        allScores.Sort();
+        var middle = allScores.Count / 2;
+        return allScores.Count % 2 == 1 ? allScores[middle] : (allScores[middle - 1] + allScores[middle]) / 2;
+    }
+
+    private static List<SimilarityGroup> BuildPairedGroups(double[,] scores)
     {
         var count = scores.GetLength(0);
         var remaining = new HashSet<int>(Enumerable.Range(0, count));
-        var order = new List<int>(count);
+        var groups = new List<SimilarityGroup>(count / 2 + 1);
 
         while (remaining.Count >= 2)
         {
-            var (bestFirst, bestSecond, _) = FindMostSimilarPair(scores, remaining);
+            var (bestFirst, bestSecond, bestScore) = FindMostSimilarPair(scores, remaining);
 
-            order.Add(bestFirst);
-            order.Add(bestSecond);
+            groups.Add(new SimilarityGroup([bestFirst, bestSecond], bestScore, null, null));
             remaining.Remove(bestFirst);
             remaining.Remove(bestSecond);
         }
 
         if (remaining.Count == 1)
-            order.Add(remaining.Single());
+            groups.Add(new SimilarityGroup([remaining.Single()], null, null, null));
 
-        return order;
+        return groups;
     }
 
     /// <summary>
     ///   Starts each group from the most similar remaining pair and then keeps adding the remaining item that is most
     ///   similar to any group member for as long as that item is similar enough. Each added item is inserted at the
     ///   position in the group sequence that disturbs the sequence the least, so a series of images stays in order.
+    ///   Once even the most similar remaining pair is not similar enough, the rest are placed as single item groups in
+    ///   their original order.
     /// </summary>
-    private static List<int> BuildGroupedOrder(double[,] scores)
+    private static List<SimilarityGroup> BuildGroupedGroups(double[,] scores)
     {
         var count = scores.GetLength(0);
         var remaining = new HashSet<int>(Enumerable.Range(0, count));
-        var order = new List<int>(count);
+        var groups = new List<SimilarityGroup>();
         var medianScore = CalculateMedianScore(scores);
+        var seedThreshold = medianScore * GroupSeedThresholdFraction;
 
         while (remaining.Count >= 2)
         {
             var (first, second, seedScore) = FindMostSimilarPair(scores, remaining);
+
+            // As this is the most similar remaining pair, no other remaining pair can start a group either
+            if (seedScore > seedThreshold)
+                break;
+
             remaining.Remove(first);
             remaining.Remove(second);
 
             var group = new List<int> { first, second };
             var biggestLink = seedScore;
+            double? rejectedScore = null;
+            double? rejectedThreshold = null;
 
             while (remaining.Count > 0)
             {
@@ -102,20 +147,37 @@ public static class VisualSimilarityOrdering
                     Math.Max(medianScore * MedianGroupThresholdFraction, biggestLink * GroupLinkGrowthFactor));
 
                 if (bestCandidate < 0 || bestCandidateScore > threshold)
+                {
+                    if (bestCandidate >= 0)
+                    {
+                        rejectedScore = bestCandidateScore;
+                        rejectedThreshold = threshold;
+                    }
+
                     break;
+                }
 
                 InsertIntoSequence(scores, group, bestCandidate);
                 remaining.Remove(bestCandidate);
                 biggestLink = Math.Max(biggestLink, bestCandidateScore);
             }
 
-            order.AddRange(group);
+            groups.Add(new SimilarityGroup(group, biggestLink, rejectedScore, rejectedThreshold));
         }
 
-        if (remaining.Count == 1)
-            order.Add(remaining.Single());
+        foreach (var single in remaining.OrderBy(i => i))
+        {
+            // Report the closest other ungrouped item to show why this didn't form a group
+            var closestScore = remaining
+                .Where(other => other != single)
+                .Select(other => (double?)scores[single, other])
+                .Min();
 
-        return order;
+            groups.Add(new SimilarityGroup([single], null, closestScore,
+                closestScore != null ? seedThreshold : null));
+        }
+
+        return groups;
     }
 
     private static (int First, int Second, double Score) FindMostSimilarPair(double[,] scores,
@@ -175,21 +237,13 @@ public static class VisualSimilarityOrdering
         sequence.Insert(bestPosition, item);
     }
 
-    private static double CalculateMedianScore(double[,] scores)
-    {
-        var count = scores.GetLength(0);
-        var allScores = new List<double>(count * (count - 1) / 2);
-        for (var first = 0; first < count; ++first)
-        {
-            for (var second = first + 1; second < count; ++second)
-                allScores.Add(scores[first, second]);
-        }
-
-        if (allScores.Count == 0)
-            return 0;
-
-        allScores.Sort();
-        var middle = allScores.Count / 2;
-        return allScores.Count % 2 == 1 ? allScores[middle] : (allScores[middle - 1] + allScores[middle]) / 2;
-    }
+    /// <summary>
+    ///   A group of similar items
+    /// </summary>
+    /// <param name="Items">Item indices in their sorted order</param>
+    /// <param name="BiggestLinkScore">Biggest score an item joined the group with, null for single item groups</param>
+    /// <param name="RejectedCandidateScore">Score of the best candidate that was not similar enough to join</param>
+    /// <param name="RejectedCandidateThreshold">The threshold the rejected candidate exceeded</param>
+    public sealed record SimilarityGroup(List<int> Items, double? BiggestLinkScore, double? RejectedCandidateScore,
+        double? RejectedCandidateThreshold);
 }
