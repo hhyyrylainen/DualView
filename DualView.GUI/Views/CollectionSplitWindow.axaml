@@ -102,7 +102,7 @@
                 <TextBlock Grid.Column="0" Text="{Binding StatusText}" VerticalAlignment="Center" />
                 <TextBlock Grid.Column="1" VerticalAlignment="Center" Margin="20,0" TextTrimming="CharacterEllipsis"
                            Foreground="{DynamicResource LightText}"
-                           Text="W / S or up / down: browse, A / D or left / right: move the image between columns" />
+                           Text="W / S: browse, Page Up / Down: browse 10, A / D: move to a side (arrows also work)" />
                 <Button Grid.Column="2" Content="Apply" Command="{Binding Apply}" IsEnabled="{Binding CanApply}"
                         Background="{DynamicResource ToggleButtonBackgroundChecked}"
                         Foreground="{DynamicResource ToggleButtonForegroundChecked}" />

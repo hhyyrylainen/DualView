@@ -77,8 +77,11 @@ public partial class CollectionSplitWindow : Window
             DataContext is not CollectionSplitWindowViewModel { IsPickerOpen: false } viewModel)
             return;
 
-        if (e.Key is not (Key.W or Key.Up or Key.S or Key.Down or Key.A or Key.Left or Key.D or Key.Right))
+        if (e.Key is not (Key.W or Key.Up or Key.S or Key.Down or Key.A or Key.Left or Key.D or Key.Right or
+            Key.PageUp or Key.PageDown))
+        {
             return;
+        }
 
         e.Handled = true;
 
@@ -94,6 +97,12 @@ public partial class CollectionSplitWindow : Window
                 break;
             case Key.S or Key.Down:
                 viewModel.BrowseNext();
+                break;
+            case Key.PageUp:
+                viewModel.BrowsePageBack();
+                break;
+            case Key.PageDown:
+                viewModel.BrowsePageForward();
                 break;
             case Key.A or Key.Left:
                 viewModel.MoveLeft();

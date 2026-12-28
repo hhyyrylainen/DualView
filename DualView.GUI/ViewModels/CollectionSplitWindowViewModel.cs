@@ -18,6 +18,7 @@ namespace DualView.GUI.ViewModels;
 public class CollectionSplitWindowViewModel : ViewModelBase, IDisposable
 {
     private const long UncategorizedCollectionId = 1;
+    private const int PageBrowseCount = 10;
 
     private readonly ILogger<CollectionSplitWindowViewModel>? logger;
     private readonly IClientDatabaseService? databaseService;
@@ -165,6 +166,8 @@ public class CollectionSplitWindowViewModel : ViewModelBase, IDisposable
 
     public void BrowseNext() => Browse(1);
     public void BrowsePrevious() => Browse(-1);
+    public void BrowsePageForward() => Browse(PageBrowseCount);
+    public void BrowsePageBack() => Browse(-PageBrowseCount);
     public void MoveLeft() => MoveCurrentImage(-1);
     public void MoveRight() => MoveCurrentImage(1);
     public void AddLeftColumn() => OpenPicker(true);
