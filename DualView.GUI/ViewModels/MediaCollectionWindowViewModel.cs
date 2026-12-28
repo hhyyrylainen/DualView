@@ -340,6 +340,15 @@ public sealed class MediaCollectionWindowViewModel : ViewModelBase, IDisposable
         windowService.ShowWindow<ReorderWindowViewModel>(reorder => _ = reorder.Initialize(id));
     }
 
+    public void OpenSplitWindow()
+    {
+        if (collectionId == null || windowService == null)
+            return;
+
+        var id = collectionId.Value;
+        windowService.ShowWindow<CollectionSplitWindowViewModel>(split => _ = split.Initialize(id));
+    }
+
     public void Export()
     {
         if (Collection == null || windowService == null)

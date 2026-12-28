@@ -241,6 +241,7 @@ sealed class Program
         services.AddTransient<MaintenanceToolsWindowViewModel>();
         services.AddTransient<RenameWindowViewModel>();
         services.AddTransient<ReorderWindowViewModel>();
+        services.AddTransient<CollectionSplitWindowViewModel>();
         services.AddTransient<UploadWindowViewModel>();
     }
 

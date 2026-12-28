@@ -41,6 +41,8 @@ public interface IDatabaseService : IDatabaseCommonService, IDisposable
     public Task<List<MediaFile>> GetCollectionContents(long collectionId);
     public Task<CollectionBrowseInfoDTO> GetCollectionBrowseInfoAsync(long collectionId, long? mediaId = null);
     public Task<MediaFileDTO?> GetCollectionMediaAtIndexAsync(long collectionId, int index);
+    public Task<CollectionSplitTargetInfoDTO> GetCollectionSplitTargetInfoAsync(long sourceCollectionId,
+        string targetName);
     public Task<List<FolderPathDTO>> GetCollectionFolderPaths(long collectionId);
     public Task SaveCollectionAsync(Collection collection);
     public Task DeleteCollectionAsync(Collection collection);

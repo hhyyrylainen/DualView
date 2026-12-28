@@ -292,6 +292,27 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
         await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
+    public async Task SplitCollectionAsync(long collectionId, CollectionSplitRequest request)
+    {
+        var response = await HttpClient.PostAsJsonAsync($"api/v1/collection/{collectionId}/split", request);
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
+    }
+
+    public async Task<List<string>> SearchCollectionNamesAsync(string search, int limit = 100)
+    {
+        return await HttpClient.GetFromJsonAsync<List<string>>(
+                   $"api/v1/collection/names?search={Uri.EscapeDataString(search)}&limit={limit}") ??
+               new List<string>();
+    }
+
+    public async Task<CollectionSplitTargetInfoDTO> GetCollectionSplitTargetInfoAsync(long sourceCollectionId,
+        string targetName)
+    {
+        return await HttpClient.GetFromJsonAsync<CollectionSplitTargetInfoDTO>(
+                   $"api/v1/collection/{sourceCollectionId}/splitTarget?name={Uri.EscapeDataString(targetName)}") ??
+               throw new Exception("Failed to get split target info");
+    }
+
     public async Task<CollectionMediaRemovalPreview> PreviewCollectionMediaRemovalAsync(long collectionId,
         List<long> mediaIds)
     {

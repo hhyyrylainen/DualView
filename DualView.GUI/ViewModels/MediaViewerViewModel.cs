@@ -569,12 +569,23 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
         await Dispatcher.UIThread.InvokeAsync(() => OnPropertyChanged(nameof(CurrentFrameBitmap)));
     }
 
-    public void ReplaceMedia(IVisualMediaSource source)
+    public void ReplaceMedia(IVisualMediaSource? source)
     {
         var previousMedia = MediaToShow;
         if (ReferenceEquals(previousMedia, source))
             return;
 
+        var previousReleased = ReplaceMediaKeepingPrevious(source);
+        if (previousMedia != null)
+            _ = Task.Run(() => DisposeReplacedMediaAsync(previousReleased, previousMedia));
+    }
+
+    /// <summary>
+    ///   Variant of <see cref="ReplaceMedia"/> that doesn't dispose the previous media. The caller becomes its owner.
+    /// </summary>
+    /// <returns>Task that completes once this no longer loads the previous media, so it can be disposed</returns>
+    public Task ReplaceMediaKeepingPrevious(IVisualMediaSource? source)
+    {
         Task? previousLoad;
         lock (taskLock)
         {
@@ -583,8 +594,7 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
         }
 
         MediaToShow = source;
-        if (previousMedia != null)
-            _ = Task.Run(() => DisposeReplacedMediaAsync(previousLoad, previousMedia));
+        return WaitForLoadTaskAsync(previousLoad);
     }
 
     public void Dispose()
@@ -703,14 +713,20 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
     {
         var media = MediaToShow;
 
-        // If already invisible, don't load (for example, when scrolling very fast)
-        try
+        var wantedStatus =
+            ShowingThumbnail ? IVisualMediaSource.LoadType.Thumbnail : IVisualMediaSource.LoadType.FullSize;
+
+        // If already invisible, don't load (for example, when scrolling very fast). Preloaded media is shown instantly.
+        if (media?.LoadStatus != wantedStatus)
         {
-            await Task.Delay(50, token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            return;
+            try
+            {
+                await Task.Delay(50, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
         }
 
         if (!IsVisible)
@@ -749,8 +765,8 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
             BackgroundSource = null;
         }
 
-        var wantedStatus =
-            ShowingThumbnail ? IVisualMediaSource.LoadType.Thumbnail : IVisualMediaSource.LoadType.FullSize;
+        // This can have changed during the delay
+        wantedStatus = ShowingThumbnail ? IVisualMediaSource.LoadType.Thumbnail : IVisualMediaSource.LoadType.FullSize;
 
         if (media.LoadStatus == wantedStatus)
         {

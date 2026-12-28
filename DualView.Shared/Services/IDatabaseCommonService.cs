@@ -37,6 +37,13 @@ public interface IDatabaseCommonService
     public Task ReorderCollection(long collectionId, List<long> newImageOrderIds);
     public Task ReorderCollectionPageAsync(long collectionId, CollectionReorderRequest request);
 
+    /// <summary>
+    ///   Moves media from a collection to the end of multiple other collections. Either everything is moved or nothing.
+    /// </summary>
+    public Task SplitCollectionAsync(long collectionId, CollectionSplitRequest request);
+
+    public Task<List<string>> SearchCollectionNamesAsync(string search, int limit = 100);
+
     public Task<List<long>> GetMediaCollectionsAsync(long mediaId);
 
     /// <summary>

@@ -18,6 +18,8 @@ public interface IClientDatabaseService : IDatabaseCommonService
     public Task<List<MediaFileDTO>> GetCollectionContents(long collectionId);
     public Task<CollectionBrowseInfoDTO> GetCollectionBrowseInfoAsync(long collectionId, long? mediaId = null);
     public Task<MediaFileDTO?> GetCollectionMediaAtIndexAsync(long collectionId, int index);
+    public Task<CollectionSplitTargetInfoDTO> GetCollectionSplitTargetInfoAsync(long sourceCollectionId,
+        string targetName);
     public Task<List<MediaFileDTO>> GetMediaFileSiblingsAsync(long mediaId);
 
     public Task<CollectionMediaRemovalPreview> PreviewCollectionMediaRemovalAsync(long collectionId,

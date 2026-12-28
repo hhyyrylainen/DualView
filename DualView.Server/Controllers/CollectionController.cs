@@ -220,6 +220,38 @@ public class CollectionController : Controller
         }
     }
 
+    [HttpGet("names")]
+    public async Task<ActionResult<List<string>>> SearchNames([FromQuery] string search = "",
+        [FromQuery] int limit = 100)
+    {
+        return await databaseService.SearchCollectionNamesAsync(search, limit);
+    }
+
+    [HttpGet("{id:long}/splitTarget")]
+    public async Task<ActionResult<CollectionSplitTargetInfoDTO>> GetSplitTargetInfo([Required] long id,
+        [Required] [FromQuery] string name)
+    {
+        return await databaseService.GetCollectionSplitTargetInfoAsync(id, name);
+    }
+
+    [HttpPost("{id:long}/split")]
+    public async Task<IActionResult> Split([Required] long id, [FromBody] [Required] CollectionSplitRequest request)
+    {
+        try
+        {
+            await databaseService.SplitCollectionAsync(id, request);
+            return Ok();
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ex.Message);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(ex.Message);
+        }
+    }
+
     [HttpPost("{id:long}/previewRemoveMedia")]
     public async Task<ActionResult<CollectionMediaRemovalPreview>> PreviewRemoveMedia([Required] long id,
         [FromBody] List<long> mediaIds)

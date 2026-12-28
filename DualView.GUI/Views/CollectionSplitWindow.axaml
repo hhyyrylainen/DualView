@@ -1,0 +1,128 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="using:DualView.GUI.ViewModels"
+        xmlns:controls="clr-namespace:DualView.GUI.Controls"
+        mc:Ignorable="d" d:DesignWidth="1200" d:DesignHeight="800"
+        x:Class="DualView.GUI.Views.CollectionSplitWindow"
+        x:DataType="vm:CollectionSplitWindowViewModel"
+        Width="1400" Height="900" MinWidth="600" MinHeight="450"
+        Icon="/Assets/logo.ico" Title="{Binding Title}">
+
+    <Design.DataContext>
+        <vm:CollectionSplitWindowViewModel />
+    </Design.DataContext>
+
+    <Window.Styles>
+        <Style Selector="TextBlock.violated">
+            <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}" />
+        </Style>
+        <Style Selector="Border.column">
+            <Setter Property="BorderBrush" Value="LightGray" />
+            <Setter Property="BorderThickness" Value="3" />
+        </Style>
+        <Style Selector="Border.column.active">
+            <Setter Property="BorderBrush" Value="#2878D0" />
+        </Style>
+        <Style Selector="Panel.moved">
+            <Setter Property="Opacity" Value="0.3" />
+        </Style>
+    </Window.Styles>
+
+    <Window.DataTemplates>
+        <DataTemplate DataType="vm:CollectionSplitSlotViewModel">
+            <Panel>
+                <Panel Classes.moved="{Binding IsMoved}">
+                    <controls:MediaViewer DataContext="{Binding Viewer}" />
+                </Panel>
+                <Border IsVisible="{Binding IsMoved}" Background="#B0000000" Padding="8,4" CornerRadius="4"
+                        HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                    <TextBlock Text="{Binding MovedTo, StringFormat='Moved to {0}'}" Foreground="White"
+                               TextWrapping="Wrap" TextAlignment="Center" />
+                </Border>
+            </Panel>
+        </DataTemplate>
+    </Window.DataTemplates>
+
+    <Panel>
+        <Grid RowDefinitions="*,Auto" Margin="10">
+            <Grid Name="ColumnsArea" Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Focusable="True">
+                <Button Grid.Column="0" Content="+" FontSize="24" VerticalAlignment="Stretch"
+                        VerticalContentAlignment="Center" Command="{Binding AddLeftColumn}"
+                        IsEnabled="{Binding CanEdit}" ToolTip.Tip="Add a collection to the left" />
+
+                <ItemsControl Grid.Column="1" ItemsSource="{Binding Columns}" Margin="5,0">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <UniformGrid Rows="1" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="vm:CollectionSplitColumnViewModel">
+                            <Border Classes="column" Classes.active="{Binding IsActive}" Margin="3" Padding="4">
+                                <Grid RowDefinitions="Auto,*,4*,*">
+                                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="{Binding Name}" FontWeight="Bold" FontSize="16"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Classes.violated="{Binding IsGroupingViolated}"
+                                                       ToolTip.Tip="{Binding Name}" />
+                                            <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Content="✕" Command="{Binding Remove}"
+                                                IsVisible="{Binding CanRemove}" VerticalAlignment="Top"
+                                                ToolTip.Tip="Remove this column and return its images" />
+                                    </Grid>
+                                    <ContentControl Grid.Row="1" Content="{Binding Previous}"
+                                                    HorizontalContentAlignment="Stretch"
+                                                    VerticalContentAlignment="Stretch" />
+                                    <ContentControl Grid.Row="2" Content="{Binding Current}"
+                                                    HorizontalContentAlignment="Stretch"
+                                                    VerticalContentAlignment="Stretch" />
+                                    <ContentControl Grid.Row="3" Content="{Binding Next}"
+                                                    HorizontalContentAlignment="Stretch"
+                                                    VerticalContentAlignment="Stretch" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <Button Grid.Column="2" Content="+" FontSize="24" VerticalAlignment="Stretch"
+                        VerticalContentAlignment="Center" Command="{Binding AddRightColumn}"
+                        IsEnabled="{Binding CanEdit}" ToolTip.Tip="Add a collection to the right" />
+            </Grid>
+
+            <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto" Margin="0,10,0,0">
+                <TextBlock Grid.Column="0" Text="{Binding StatusText}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" VerticalAlignment="Center" Margin="20,0" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource LightText}"
+                           Text="W / S or up / down: browse, A / D or left / right: move the image between columns" />
+                <Button Grid.Column="2" Content="Apply" Command="{Binding Apply}" IsEnabled="{Binding CanApply}"
+                        Background="{DynamicResource ToggleButtonBackgroundChecked}"
+                        Foreground="{DynamicResource ToggleButtonForegroundChecked}" />
+            </Grid>
+        </Grid>
+
+        <!-- Collection picker on top of everything else -->
+        <Border Background="#80000000" IsVisible="{Binding IsPickerOpen}">
+            <Border Background="{DynamicResource LightBackground}" CornerRadius="6" Padding="16" Width="500"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" KeyDown="OnPickerKeyDown">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="{Binding PickerTitle}" FontWeight="Bold" />
+                    <AutoCompleteBox Name="PickerNameInput" Text="{Binding PickerName}"
+                                     ItemsSource="{Binding PickerSuggestions}" MinimumPrefixLength="1"
+                                     FilterMode="None" PlaceholderText="Name of an existing or a new collection"
+                                     TextChanged="OnPickerTextChanged" />
+                    <TextBlock Text="{Binding PickerError}" Classes="violated" TextWrapping="Wrap"
+                               IsVisible="{Binding PickerError, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
+                        <Button Content="Cancel" Command="{Binding CancelPicker}" />
+                        <Button Content="Add" Command="{Binding AcceptPicker}" IsEnabled="{Binding !IsBusy}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Border>
+    </Panel>
+</Window>

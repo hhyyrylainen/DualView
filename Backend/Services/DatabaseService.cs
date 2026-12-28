@@ -758,6 +758,135 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
             itemsToRestore.Count, collection.Name, collection.Id);
     }
 
+    public async Task SplitCollectionAsync(long collectionId, CollectionSplitRequest request)
+    {
+        var targets = request.Targets.Where(target => target.MediaIds.Count > 0).ToList();
+        if (targets.Count == 0)
+            throw new ArgumentException("No media was selected to be moved.");
+
+        var allMediaIds = targets.SelectMany(target => target.MediaIds).ToList();
+        if (allMediaIds.Distinct().Count() != allMediaIds.Count)
+            throw new ArgumentException("The same media cannot be moved more than once in a split.");
+
+        var createdCollections = new List<Collection>();
+        var updatedCollectionIds = new HashSet<long> { collectionId };
+        var temporaryMediaIds = new List<long>();
+
+        // Everything is verified and moved in one transaction so that a failure can't leave a partial split
+        await using (var transaction = await dbContext.Database.BeginTransactionAsync(IsolationLevel.Serializable))
+        {
+            var source = await dbContext.Collections.Include(c => c.Folders)
+                             .FirstOrDefaultAsync(c => c.Id == collectionId) ??
+                         throw new ArgumentException("Collection not found");
+
+            var sourceItems = await dbContext.Set<CollectionItem>()
+                .Include(item => item.MediaFile)
+                .Where(item => item.CollectionId == collectionId && allMediaIds.Contains(item.MediaFileId))
+                .ToDictionaryAsync(item => item.MediaFileId);
+            if (sourceItems.Count != allMediaIds.Count)
+            {
+                throw new InvalidOperationException(
+                    "Some of the images to move are no longer in the collection being split.");
+            }
+
+            await ValidateCollectionRemovalAsync(collectionId, allMediaIds);
+
+            var newItems = new List<CollectionItem>();
+            foreach (var target in targets)
+            {
+                var (collection, created) = await GetOrCreateSplitTargetAsync(target, source);
+                if (collection.Id == Collection.UncategorizedCollectionId)
+                    throw new ArgumentException("Images cannot be split into the uncategorized collection.");
+
+                if (!updatedCollectionIds.Add(collection.Id))
+                {
+                    throw new ArgumentException(
+                        $"The collection '{collection.Name}' cannot be used multiple times in a split.");
+                }
+
+                if (created)
+                    createdCollections.Add(collection);
+
+                var existingMediaIds = await dbContext.Set<CollectionItem>()
+                    .Where(item => item.CollectionId == collection.Id && target.MediaIds.Contains(item.MediaFileId))
+                    .Select(item => item.MediaFileId)
+                    .ToHashSetAsync();
+                var mediaIdsToAdd = target.MediaIds.Where(id => !existingMediaIds.Contains(id)).ToList();
+                if (mediaIdsToAdd.Count == 0)
+                    continue;
+
+                var finalItemCount = mediaIdsToAdd.Count + await dbContext.Set<CollectionItem>()
+                    .CountAsync(item => item.CollectionId == collection.Id);
+                if (finalItemCount % collection.ImageGroupSize != 0)
+                {
+                    throw new InvalidOperationException(
+                        $"The collection '{collection.Name}' requires images to be in groups of " +
+                        $"{collection.ImageGroupSize}. This split would result in it having {finalItemCount} images.");
+                }
+
+                var sequenceNumbers =
+                    await GetAvailableCollectionSequenceNumbersAsync(collection.Id, mediaIdsToAdd.Count);
+                newItems.AddRange(mediaIdsToAdd.Select((mediaId, index) => new CollectionItem
+                {
+                    CollectionId = collection.Id,
+                    MediaFileId = mediaId,
+                    SequenceNumber = sequenceNumbers[index],
+                }));
+            }
+
+            foreach (var media in sourceItems.Values.Select(item => item.MediaFile).Where(media => media.IsTemporary))
+            {
+                media.IsTemporary = false;
+                temporaryMediaIds.Add(media.Id);
+            }
+
+            dbContext.Set<CollectionItem>().RemoveRange(sourceItems.Values);
+            dbContext.Set<CollectionItem>().AddRange(newItems);
+            await SaveAsync();
+            await transaction.CommitAsync();
+
+            logger.LogInformation(
+                "Split {MediaCount} media items from collection '{CollectionName}' ({CollectionId}) to " +
+                "{TargetCount} collections", allMediaIds.Count, source.Name, source.Id, targets.Count);
+        }
+
+        foreach (var folderId in createdCollections.SelectMany(c => c.Folders).Select(f => f.Id).Distinct())
+            await updateNotifier.NotifyMediaFolderContentsUpdated(folderId);
+        foreach (var updatedId in updatedCollectionIds)
+            await updateNotifier.NotifyCollectionContentsUpdated(updatedId);
+        foreach (var mediaId in temporaryMediaIds)
+            await updateNotifier.NotifyMediaUpdated(mediaId);
+    }
+
+    public async Task<CollectionSplitTargetInfoDTO> GetCollectionSplitTargetInfoAsync(long sourceCollectionId,
+        string targetName)
+    {
+        var trimmedName = targetName.Trim();
+        var lowerName = trimmedName.ToLowerInvariant();
+        var collection = await dbContext.Collections.IgnoreQueryFilters()
+            .FirstOrDefaultAsync(c => c.NameLowerCase == lowerName);
+        if (collection == null)
+            return new CollectionSplitTargetInfoDTO { Name = trimmedName };
+
+        var targetItems = dbContext.Set<CollectionItem>().Where(item => item.CollectionId == collection.Id);
+        var sourceMediaIds = dbContext.Set<CollectionItem>()
+            .Where(item => item.CollectionId == sourceCollectionId)
+            .Select(item => item.MediaFileId);
+
+        return new CollectionSplitTargetInfoDTO
+        {
+            CollectionId = collection.Id,
+            Name = collection.Name,
+            ImageGroupSize = collection.ImageGroupSize,
+            IsDeleted = collection.IsDeleted,
+            ItemCount = await targetItems.CountAsync(),
+            AlreadyContainedMediaIds = await targetItems
+                .Where(item => sourceMediaIds.Contains(item.MediaFileId))
+                .Select(item => item.MediaFileId)
+                .ToListAsync(),
+        };
+    }
+
     public async Task<List<long>> GetMediaCollectionsAsync(long mediaId)
     {
         return await dbContext.Set<CollectionItem>()
@@ -1111,10 +1240,6 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
     {
         var searchLower = search.Trim().ToLowerInvariant();
 
-        // If using different cases in search, then prefer exact case results
-        var hasUppercaseSearch = search.Any(char.IsUpper);
-        limit = Math.Clamp(limit, 1, 200);
-
         var sectionNames = dbContext.UploadSections
             .Where(section => section.NameLowercase.Contains(searchLower))
             .Select(section => section.Name);
@@ -1123,15 +1248,16 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
             .Select(collection => collection.Name);
 
         // TODO: investigate if this builds a single DB query or not
-        return await sectionNames.Concat(collectionNames)
-            .Distinct()
-            .OrderBy(name => name.ToLower().StartsWith(searchLower) ? 0 : 1)
-            .ThenBy(name => hasUppercaseSearch && name.Contains(search) ? 0 : 1)
-            .ThenBy(name => name.ToLower().IndexOf(searchLower))
-            .ThenBy(name => name.Length)
-            .ThenBy(name => name)
-            .Take(limit)
-            .ToListAsync();
+        return await GetBestNameMatchesAsync(sectionNames.Concat(collectionNames).Distinct(), search, limit);
+    }
+
+    public async Task<List<string>> SearchCollectionNamesAsync(string search, int limit = 100)
+    {
+        var searchLower = search.Trim().ToLowerInvariant();
+
+        return await GetBestNameMatchesAsync(dbContext.Collections
+            .Where(collection => collection.NameLowerCase.Contains(searchLower))
+            .Select(collection => collection.Name), search, limit);
     }
 
     public async Task<Tuple<List<MediaFileDTO>, int>> GetCollectionContents(long collectionId, int page, int pageSize,
@@ -3517,6 +3643,66 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
                 $"The collection requires images to remain in groups of {collection.ImageGroupSize}. " +
                 $"Removing these images would leave {remainingItemCount} images.");
         }
+    }
+
+    private static async Task<List<string>> GetBestNameMatchesAsync(IQueryable<string> names, string search, int limit)
+    {
+        var searchLower = search.Trim().ToLowerInvariant();
+
+        // If using different cases in search, then prefer exact case results
+        var hasUppercaseSearch = search.Any(char.IsUpper);
+        limit = Math.Clamp(limit, 1, 200);
+
+        return await names
+            .OrderBy(name => name.ToLower().StartsWith(searchLower) ? 0 : 1)
+            .ThenBy(name => hasUppercaseSearch && name.Contains(search) ? 0 : 1)
+            .ThenBy(name => name.ToLower().IndexOf(searchLower))
+            .ThenBy(name => name.Length)
+            .ThenBy(name => name)
+            .Take(limit)
+            .ToListAsync();
+    }
+
+    /// <summary>
+    ///   Finds the collection to split media to or creates it in the same folders as the source collection
+    /// </summary>
+    private async Task<(Collection Collection, bool Created)> GetOrCreateSplitTargetAsync(CollectionSplitTarget target,
+        Collection source)
+    {
+        if (target.CollectionId != null)
+        {
+            var existing = await dbContext.Collections.FirstOrDefaultAsync(c => c.Id == target.CollectionId.Value) ??
+                           throw new ArgumentException($"Target collection {target.CollectionId} not found");
+            return (existing, false);
+        }
+
+        var name = (target.CollectionName ?? string.Empty).TrimOrThrowIfEmpty();
+        if (name.Length > 200)
+            throw new ArgumentException("Collection name is too long");
+
+        // Deleted collections still reserve their name
+        var lowerName = name.ToLowerInvariant();
+        var collection = await dbContext.Collections.IgnoreQueryFilters()
+            .FirstOrDefaultAsync(c => c.NameLowerCase == lowerName);
+        if (collection is { IsDeleted: true })
+            throw new InvalidOperationException($"The target collection '{collection.Name}' is deleted.");
+
+        if (collection != null)
+            return (collection, false);
+
+        collection = new Collection(name);
+        foreach (var folder in source.Folders)
+            collection.Folders.Add(folder);
+
+        if (collection.Folders.Count == 0)
+        {
+            collection.Folders.Add(await dbContext.MediaFolders.FindAsync(MediaFolder.RootFolderId) ??
+                                   throw new InvalidOperationException("Root folder not found"));
+        }
+
+        await dbContext.Collections.AddAsync(collection);
+        await SaveAsync();
+        return (collection, true);
     }
 
     private async Task<List<int>> GetAvailableCollectionSequenceNumbersAsync(long collectionId, int count)
