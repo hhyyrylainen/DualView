@@ -7,9 +7,9 @@
     </PropertyGroup>
 
     <ItemGroup>
-      <PackageReference Include="AngleSharp" Version="1.11.2" />
-      <PackageReference Include="AngleSharp.Css" Version="1.6.0" />
-      <PackageReference Include="AsyncKeyedLock" Version="8.1.7" />
+      <PackageReference Include="AngleSharp" Version="1.11.4" />
+      <PackageReference Include="AngleSharp.Css" Version="1.6.2" />
+      <PackageReference Include="AsyncKeyedLock" Version="9.0.0" />
       <PackageReference Include="Microsoft.EntityFrameworkCore" Version="11.0.1" />
       <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1">
         <PrivateAssets>all</PrivateAssets>

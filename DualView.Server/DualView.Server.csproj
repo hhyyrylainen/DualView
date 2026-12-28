@@ -15,7 +15,7 @@
     <ProjectReference Include="..\Backend\Backend.csproj" />
     <ProjectReference Include="..\DualView.Client\DualView.Client.csproj"/>
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="11.0.1" />
-    <PackageReference Include="YamlDotNet" Version="18.1.1" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
 </Project>
