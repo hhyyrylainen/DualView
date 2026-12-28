@@ -126,6 +126,12 @@ public class CollectionSplitWindowViewModel : ViewModelBase, IDisposable
     } = new();
 
     public bool CanEdit => sourceColumn != null && !IsBusy && !IsPickerOpen;
+
+    /// <summary>
+    ///   Holding down a browse key only continues once the current image is visible, so that no image is skipped unseen
+    /// </summary>
+    public bool CanContinueBrowsing => CanEdit && !sourceColumn!.Current.IsLoading;
+
     public bool HasPendingMoves => movedMedia.Count > 0;
     public bool CanApply => CanEdit && HasPendingMoves && !Columns.Any(c => c.IsGroupingViolated);
 
@@ -447,25 +453,31 @@ public class CollectionSplitWindowViewModel : ViewModelBase, IDisposable
         var media = sourceMedia[index];
 
         // Every slot moves by one image when browsing, so keep the images around it ready
-        var neighbours = new[] { index - 1, index + 1 }
+        slot.Show(media, movedMedia.GetValueOrDefault(media.Id)?.Name, GetNeighbours(index));
+    }
+
+    private List<MediaFileDTO> GetNeighbours(int index)
+    {
+        return new[] { index - 1, index + 1 }
             .Where(i => i >= 0 && i < sourceMedia.Count)
             .Select(i => sourceMedia[i])
             .ToList();
-        slot.Show(media, movedMedia.GetValueOrDefault(media.Id)?.Name, neighbours);
     }
 
     /// <summary>
-    ///   Shows the latest image moved to the column that is at or before the browse position
+    ///   Shows the images moved to the column around the browse position. The middle is empty when the image being
+    ///   sorted is not in the column, so that an image never looks like it is in multiple collections.
     /// </summary>
     private void RefreshTargetColumn(CollectionSplitColumnViewModel column)
     {
-        var media = GetMediaMovedTo(column);
-        var passedMediaIds = sourceMedia.Take(currentIndex + 1).Select(m => m.Id).ToHashSet();
-        var index = media.FindLastIndex(m => passedMediaIds.Contains(m.Id));
+        bool IsInColumn(MediaFileDTO media) => movedMedia.GetValueOrDefault(media.Id) == column;
 
-        column.UpdateStatus(media);
-        column.Previous.Show(media.ElementAtOrDefault(index - 1));
-        column.Current.Show(media.ElementAtOrDefault(index));
-        column.Next.Show(media.ElementAtOrDefault(index + 1));
+        column.UpdateStatus(GetMediaMovedTo(column));
+
+        var current = column.IsActive ? sourceMedia[currentIndex] : null;
+        column.Current.IsPlaceholder = current == null;
+        column.Current.Show(current, null, GetNeighbours(currentIndex).Where(IsInColumn).ToList());
+        column.Previous.Show(sourceMedia.Take(currentIndex).LastOrDefault(IsInColumn));
+        column.Next.Show(sourceMedia.Skip(currentIndex + 1).FirstOrDefault(IsInColumn));
     }
 }

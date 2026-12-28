@@ -50,6 +50,11 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
 
     public event EventHandler? OnDisplayedFrameChanged;
 
+    /// <summary>
+    ///   Triggered (on the UI thread) when the current media could not be loaded
+    /// </summary>
+    public event EventHandler? OnLoadFailed;
+
     public event EventHandler? OnRequestPanReset;
 
     public event RequestImageSpacePoint? OnRequestImageSpacePoint;
@@ -590,6 +595,9 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
         lock (taskLock)
         {
             previousLoad = imageLoadTask;
+
+            // The new media doesn't need to wait for the previous one, which can take long to load
+            imageLoadTask = null;
             animationTokenSource?.Cancel();
         }
 
@@ -638,6 +646,7 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
                 UnloadDisplay();
                 OnSelectionChanged = null;
                 OnDisplayedFrameChanged = null;
+                OnLoadFailed = null;
             }
         });
     }
@@ -795,11 +804,7 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
                 return;
 
             logger?.LogError(e, "Failed to load media for view");
-            await Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                if (CanDisplayFrame(media, token))
-                    UnloadDisplay();
-            });
+            await ShowLoadFailureAsync(media, token);
             return;
         }
 
@@ -876,16 +881,24 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
                 return;
 
             logger?.LogError(e, "Failed to get current frame from media");
-            await Dispatcher.UIThread.InvokeAsync(() =>
-            {
-                if (CanDisplayFrame(media, token))
-                    UnloadDisplay();
-            });
+            await ShowLoadFailureAsync(media, token);
         }
         finally
         {
             newBitmap?.Dispose();
         }
+    }
+
+    private async Task ShowLoadFailureAsync(IVisualMediaSource media, CancellationToken token)
+    {
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (!CanDisplayFrame(media, token))
+                return;
+
+            UnloadDisplay();
+            OnLoadFailed?.Invoke(this, EventArgs.Empty);
+        });
     }
 
     private bool CanDisplayFrame(IVisualMediaSource media, CancellationToken token)

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -10,6 +11,8 @@ namespace DualView.GUI.Views;
 
 public partial class CollectionSplitWindow : Window
 {
+    private readonly HashSet<Key> heldKeys = new();
+
     public CollectionSplitWindow()
     {
         InitializeComponent();
@@ -18,6 +21,10 @@ public partial class CollectionSplitWindow : Window
 
         // Tunnel so that focused buttons don't use up the arrow keys
         AddHandler(KeyDownEvent, OnNavigationKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, (_, e) => heldKeys.Remove(e.Key), RoutingStrategies.Tunnel, true);
+
+        // Key releases are not received while another window is active
+        Deactivated += (_, _) => heldKeys.Clear();
 
         DataContextChanged += (_, _) =>
         {
@@ -70,6 +77,17 @@ public partial class CollectionSplitWindow : Window
             DataContext is not CollectionSplitWindowViewModel { IsPickerOpen: false } viewModel)
             return;
 
+        if (e.Key is not (Key.W or Key.Up or Key.S or Key.Down or Key.A or Key.Left or Key.D or Key.Right))
+            return;
+
+        e.Handled = true;
+
+        if (!heldKeys.Add(e.Key))
+        {
+            OnNavigationKeyRepeat(e.Key, viewModel);
+            return;
+        }
+
         switch (e.Key)
         {
             case Key.W or Key.Up:
@@ -84,11 +102,31 @@ public partial class CollectionSplitWindow : Window
             case Key.D or Key.Right:
                 viewModel.MoveRight();
                 break;
-            default:
-                return;
         }
+    }
 
-        e.Handled = true;
+    private void OnNavigationKeyRepeat(Key key, CollectionSplitWindowViewModel viewModel)
+    {
+        // Moving an image multiple columns by accident is too easy if repeating is allowed
+        if (key is not (Key.W or Key.Up or Key.S or Key.Down))
+            return;
+
+        // If showing a big image makes the window lag, a repeat can arrive before the already happened key release.
+        // Waiting for pending input makes sure that a single press can't browse multiple images.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!heldKeys.Contains(key) || !viewModel.CanContinueBrowsing)
+                return;
+
+            if (key is Key.W or Key.Up)
+            {
+                viewModel.BrowsePrevious();
+            }
+            else
+            {
+                viewModel.BrowseNext();
+            }
+        }, DispatcherPriority.Background);
     }
 
     private void OnPickerKeyDown(object? sender, KeyEventArgs e)

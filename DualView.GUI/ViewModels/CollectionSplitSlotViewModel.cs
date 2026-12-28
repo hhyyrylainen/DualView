@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Threading;
 using DualView.GUI.Models;
 using DualView.GUI.Services;
 using DualView.Shared.Models.DTO;
@@ -52,6 +53,9 @@ public class CollectionSplitSlotViewModel : ViewModelBase, IDisposable
             ShowingThumbnail = thumbnail,
             AllowPanning = !thumbnail,
         };
+
+        Viewer.OnDisplayedFrameChanged += OnFrameDisplayed;
+        Viewer.OnLoadFailed += OnLoadFailed;
     }
 
     public MediaViewerViewModel Viewer { get; }
@@ -72,7 +76,30 @@ public class CollectionSplitSlotViewModel : ViewModelBase, IDisposable
     public bool IsMoved => MovedTo != null;
 
     /// <summary>
-    ///   Changes the shown image
+    ///   True when this is grayed out to indicate that the image being sorted is not in this column
+    /// </summary>
+    public bool IsPlaceholder
+    {
+        get;
+        set => SetProperty(ref field, value);
+    }
+
+    /// <summary>
+    ///   True until the current image is actually visible (or has failed to load)
+    /// </summary>
+    public bool IsLoading { get; private set; }
+
+    /// <summary>
+    ///   Explains why no image is visible, null when there is nothing to explain
+    /// </summary>
+    public string? LoadMessage
+    {
+        get;
+        private set => SetProperty(ref field, value);
+    }
+
+    /// <summary>
+    ///   Changes the shown image and the images that are kept preloaded
     /// </summary>
     /// <param name="media">Image to show or null to show nothing</param>
     /// <param name="movedTo">Value for <see cref="MovedTo"/></param>
@@ -81,11 +108,25 @@ public class CollectionSplitSlotViewModel : ViewModelBase, IDisposable
     {
         MovedTo = movedTo;
 
-        if (shown?.Media.Id == media?.Id)
-            return;
+        if (shown?.Media.Id != media?.Id)
+            ChangeShownMedia(media);
 
-        CancelPendingPreload();
+        // Videos are not kept in memory as they can be very large
+        UpdatePreloaded((neighbours ?? []).Where(m => m.MediaType.IsImage()).ToList());
+    }
 
+    public void Dispose()
+    {
+        Viewer.OnDisplayedFrameChanged -= OnFrameDisplayed;
+        Viewer.OnLoadFailed -= OnLoadFailed;
+
+        // This also releases all of the loaded images
+        Show(null);
+        Viewer.Dispose();
+    }
+
+    private void ChangeShownMedia(MediaFileDTO? media)
+    {
         LoadedMedia? next = null;
         if (media != null && !preloaded.Remove(media.Id, out next))
             next = CreateSource(media);
@@ -96,7 +137,10 @@ public class CollectionSplitSlotViewModel : ViewModelBase, IDisposable
         // Clear first so that the previous image can't be mistaken for the new one while that is still loading.
         // Already loaded images replace the previous one right away, so clearing would just cause flickering.
         var released = Task.CompletedTask;
-        if (next?.Source.LoadStatus != wantedLoadType)
+        var isReady = next?.Source.LoadStatus == wantedLoadType;
+        IsLoading = next != null;
+        LoadMessage = next != null && !isReady ? "Loading..." : null;
+        if (!isReady)
             released = Viewer.ReplaceMediaKeepingPrevious(null);
 
         if (next != null)
@@ -108,9 +152,12 @@ public class CollectionSplitSlotViewModel : ViewModelBase, IDisposable
             previous.InUse = Task.WhenAll(previous.InUse, released);
             preloaded[previous.Media.Id] = previous;
         }
+    }
 
-        // Videos are not kept in memory as they can be very large
-        var wanted = (neighbours ?? []).Where(m => m.MediaType.IsImage()).ToList();
+    private void UpdatePreloaded(List<MediaFileDTO> wanted)
+    {
+        CancelPendingPreload();
+
         foreach (var unwanted in preloaded.Values.Where(p => wanted.All(m => m.Id != p.Media.Id)).ToList())
         {
             preloaded.Remove(unwanted.Media.Id);
@@ -124,11 +171,28 @@ public class CollectionSplitSlotViewModel : ViewModelBase, IDisposable
         }
     }
 
-    public void Dispose()
+    private void OnFrameDisplayed(object? sender, EventArgs e)
     {
-        // This also releases all of the loaded images
-        Show(null);
-        Viewer.Dispose();
+        // This is called from a background thread for each frame of an animation
+        if (!IsLoading)
+            return;
+
+        var displayed = Viewer.MediaToShow;
+        Dispatcher.UIThread.Post(() =>
+        {
+            // The image can have been changed before this got to run
+            if (shown == null || !ReferenceEquals(shown.Source, displayed))
+                return;
+
+            IsLoading = false;
+            LoadMessage = null;
+        });
+    }
+
+    private void OnLoadFailed(object? sender, EventArgs e)
+    {
+        IsLoading = false;
+        LoadMessage = "Failed to load";
     }
 
     private void CancelPendingPreload()
