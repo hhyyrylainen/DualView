@@ -82,11 +82,10 @@ public partial class CollectionSplitWindow : Window
 
         e.Handled = true;
 
+        // Key repeats are ignored on purpose. When showing a big image makes the window lag, repeats are generated even
+        // for a short press as the key release is noticed late, and there's no way to tell those from a held key.
         if (!heldKeys.Add(e.Key))
-        {
-            OnNavigationKeyRepeat(e.Key, viewModel);
             return;
-        }
 
         switch (e.Key)
         {
@@ -103,30 +102,6 @@ public partial class CollectionSplitWindow : Window
                 viewModel.MoveRight();
                 break;
         }
-    }
-
-    private void OnNavigationKeyRepeat(Key key, CollectionSplitWindowViewModel viewModel)
-    {
-        // Moving an image multiple columns by accident is too easy if repeating is allowed
-        if (key is not (Key.W or Key.Up or Key.S or Key.Down))
-            return;
-
-        // If showing a big image makes the window lag, a repeat can arrive before the already happened key release.
-        // Waiting for pending input makes sure that a single press can't browse multiple images.
-        Dispatcher.UIThread.Post(() =>
-        {
-            if (!heldKeys.Contains(key) || !viewModel.CanContinueBrowsing)
-                return;
-
-            if (key is Key.W or Key.Up)
-            {
-                viewModel.BrowsePrevious();
-            }
-            else
-            {
-                viewModel.BrowseNext();
-            }
-        }, DispatcherPriority.Background);
     }
 
     private void OnPickerKeyDown(object? sender, KeyEventArgs e)

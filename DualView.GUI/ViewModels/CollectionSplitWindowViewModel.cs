@@ -127,11 +127,6 @@ public class CollectionSplitWindowViewModel : ViewModelBase, IDisposable
 
     public bool CanEdit => sourceColumn != null && !IsBusy && !IsPickerOpen;
 
-    /// <summary>
-    ///   Holding down a browse key only continues once the current image is visible, so that no image is skipped unseen
-    /// </summary>
-    public bool CanContinueBrowsing => CanEdit && !sourceColumn!.Current.IsLoading;
-
     public bool HasPendingMoves => movedMedia.Count > 0;
     public bool CanApply => CanEdit && HasPendingMoves && !Columns.Any(c => c.IsGroupingViolated);
 
