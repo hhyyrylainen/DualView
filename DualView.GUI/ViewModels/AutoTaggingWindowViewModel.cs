@@ -260,6 +260,7 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
 
     public int TotalItemCount => allItems.Count;
     public int TotalPendingTagCount => allItems.Sum(item => item.PendingTags.Count);
+    public int CurrentPagePendingTagCount => VisibleItems.Sum(item => item.PendingTags.Count);
     public int ImagesWithPendingTagsCount => allItems.Count(item => item.PendingTags.Count > 0);
     public int UntaggedSupportedImageCount => allItems.Count(item => item.IsSupportedImage && item.IsUntagged);
 
@@ -272,6 +273,8 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
         allItems.Any(item => item.IsSupportedImage && !item.IsQueuedOrRunning);
 
     public bool CanApply => !IsLoading && !IsApplying && TotalPendingTagCount > 0;
+
+    public bool CanApplyCurrentPage => !IsLoading && !IsApplying && CurrentPagePendingTagCount > 0;
 
     public bool CanClearPending => !IsLoading && !IsApplying && TotalPendingTagCount > 0;
 
@@ -515,82 +518,21 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
         _ = ApplyPendingTagsAsync();
     }
 
-    public async Task ApplyPendingTagsAsync()
+    public Task ApplyPendingTagsAsync()
     {
-        if (databaseService == null || IsApplying)
-            return;
-
         var itemsWithPending = allItems.Where(item => item.PendingTags.Count > 0).ToList();
-        if (itemsWithPending.Count == 0)
-            return;
+        return ApplyPendingTagsForItemsAsync(itemsWithPending, false);
+    }
 
-        await RunOnUiThreadAsync(() =>
-        {
-            IsApplying = true;
-            StatusMessage = $"Applying tags to {itemsWithPending.Count} image(s)...";
-        });
+    public void ApplyCurrentPagePendingTags()
+    {
+        _ = ApplyCurrentPagePendingTagsAsync();
+    }
 
-        var totalTagsApplied = 0;
-        var updatedImages = 0;
-
-        try
-        {
-            foreach (var item in itemsWithPending)
-            {
-                var tagsToAdd = item.PendingTags.Select(t => t.Tag).ToList();
-                if (tagsToAdd.Count == 0)
-                    continue;
-
-                await databaseService.AddParsedAppliedTagsToMediaAsync([item.MediaId], tagsToAdd);
-                totalTagsApplied += tagsToAdd.Count;
-                ++updatedImages;
-
-                await RunOnUiThreadAsync(() =>
-                {
-                    if (disposed)
-                        return;
-
-                    item.PromotePendingTagsToExisting(notifyParent: false);
-                    item.StatusText = "Applied";
-                });
-            }
-
-            await RunOnUiThreadAsync(() =>
-            {
-                if (disposed)
-                    return;
-
-                StatusMessage = $"Applied {totalTagsApplied} tag(s) to {updatedImages} image(s).";
-
-                // Only rebuild the visible page when the active filter depends on tag counts / pending tags
-                if (FilterMode != AutoTagFilterMode.All)
-                    RebuildFilteredItems(false);
-
-                UpdateSummaryProperties();
-            });
-
-            onTagsApplied?.Invoke();
-        }
-        catch (Exception e)
-        {
-            logger?.LogError(e, "Failed to apply pending automatic tags");
-            windowService?.ShowErrorWindow("Failed to apply tags", e);
-            await RunOnUiThreadAsync(() =>
-            {
-                StatusMessage = updatedImages > 0
-                    ? $"Applied tags to {updatedImages} image(s), then encountered an error."
-                    : "Failed to apply tags.";
-
-                if (FilterMode != AutoTagFilterMode.All)
-                    RebuildFilteredItems(false);
-
-                UpdateSummaryProperties();
-            });
-        }
-        finally
-        {
-            await RunOnUiThreadAsync(() => IsApplying = false);
-        }
+    public Task ApplyCurrentPagePendingTagsAsync()
+    {
+        var itemsWithPending = VisibleItems.Where(item => item.PendingTags.Count > 0).ToList();
+        return ApplyPendingTagsForItemsAsync(itemsWithPending, true);
     }
 
     public void ClearAllPendingTags()
@@ -772,6 +714,85 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
         ClearItems();
         activeJobsSemaphore.Dispose();
         warningReevaluationLock.Dispose();
+    }
+
+    private async Task ApplyPendingTagsForItemsAsync(List<AutoTaggingItemViewModel> itemsWithPending,
+        bool currentPageOnly)
+    {
+        if (databaseService == null || IsApplying || itemsWithPending.Count == 0)
+            return;
+
+        await RunOnUiThreadAsync(() =>
+        {
+            IsApplying = true;
+            StatusMessage = currentPageOnly
+                ? $"Applying current page tags to {itemsWithPending.Count} image(s)..."
+                : $"Applying tags to {itemsWithPending.Count} image(s)...";
+        });
+
+        var totalTagsApplied = 0;
+        var updatedImages = 0;
+
+        try
+        {
+            foreach (var item in itemsWithPending)
+            {
+                var tagsToAdd = item.PendingTags.Select(t => t.Tag).ToList();
+                if (tagsToAdd.Count == 0)
+                    continue;
+
+                await databaseService.AddParsedAppliedTagsToMediaAsync([item.MediaId], tagsToAdd);
+                totalTagsApplied += tagsToAdd.Count;
+                ++updatedImages;
+
+                await RunOnUiThreadAsync(() =>
+                {
+                    if (disposed)
+                        return;
+
+                    item.PromotePendingTagsToExisting(notifyParent: false);
+                    item.StatusText = "Applied";
+                });
+            }
+
+            await RunOnUiThreadAsync(() =>
+            {
+                if (disposed)
+                    return;
+
+                StatusMessage = currentPageOnly
+                    ? $"Applied {totalTagsApplied} tag(s) to {updatedImages} image(s) on page {CurrentPage}."
+                    : $"Applied {totalTagsApplied} tag(s) to {updatedImages} image(s).";
+
+                // Only rebuild the visible page when the active filter depends on tag counts / pending tags
+                if (FilterMode != AutoTagFilterMode.All)
+                    RebuildFilteredItems(false);
+
+                UpdateSummaryProperties();
+            });
+
+            onTagsApplied?.Invoke();
+        }
+        catch (Exception e)
+        {
+            logger?.LogError(e, "Failed to apply pending automatic tags");
+            windowService?.ShowErrorWindow("Failed to apply tags", e);
+            await RunOnUiThreadAsync(() =>
+            {
+                StatusMessage = updatedImages > 0
+                    ? $"Applied tags to {updatedImages} image(s), then encountered an error."
+                    : "Failed to apply tags.";
+
+                if (FilterMode != AutoTagFilterMode.All)
+                    RebuildFilteredItems(false);
+
+                UpdateSummaryProperties();
+            });
+        }
+        finally
+        {
+            await RunOnUiThreadAsync(() => IsApplying = false);
+        }
     }
 
     private AutoTaggingItemViewModel CreateItemViewModel(MediaFileDTO media, IEnumerable<AppliedTagDTO> existingTags,
@@ -1277,6 +1298,7 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
 
         OnPropertyChanged(nameof(TotalItemCount));
         OnPropertyChanged(nameof(TotalPendingTagCount));
+        OnPropertyChanged(nameof(CurrentPagePendingTagCount));
         OnPropertyChanged(nameof(ImagesWithPendingTagsCount));
         OnPropertyChanged(nameof(UntaggedSupportedImageCount));
         NotifyActionAvailabilityChanged();
@@ -1287,6 +1309,7 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(CanTagMissing));
         OnPropertyChanged(nameof(CanTagAll));
         OnPropertyChanged(nameof(CanApply));
+        OnPropertyChanged(nameof(CanApplyCurrentPage));
         OnPropertyChanged(nameof(CanClearPending));
         OnPropertyChanged(nameof(IsTaggingActive));
     }
@@ -1352,6 +1375,8 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
         }
 
         NotifyPaginationPropertiesChanged();
+        OnPropertyChanged(nameof(CurrentPagePendingTagCount));
+        OnPropertyChanged(nameof(CanApplyCurrentPage));
     }
 
     private void ClearItems()
@@ -1371,6 +1396,8 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(CurrentPage));
         OnPropertyChanged(nameof(TotalPages));
         NotifyPaginationPropertiesChanged();
+        OnPropertyChanged(nameof(CurrentPagePendingTagCount));
+        OnPropertyChanged(nameof(CanApplyCurrentPage));
     }
 
     private Task RunOnUiThreadAsync(Action action)

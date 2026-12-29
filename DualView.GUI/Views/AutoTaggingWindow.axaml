@@ -328,8 +328,8 @@
             </Border>
         </Grid>
 
-        <!-- Bottom Bar with Overall Apply Button on Bottom Right -->
-        <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto,Auto" Background="#F0F0F0" MinHeight="48">
+        <!-- Bottom Bar with Apply Page & Overall Apply Buttons on Bottom Right -->
+        <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto,Auto,Auto" Background="#F0F0F0" MinHeight="48">
             <StackPanel Grid.Column="0" Orientation="Vertical" VerticalAlignment="Center" Margin="12,4">
                 <TextBlock Text="{Binding PendingSummaryText}" FontWeight="SemiBold" />
                 <TextBlock Text="{Binding StatusMessage}" FontSize="12"
@@ -342,11 +342,17 @@
                     IsEnabled="{Binding CanClearPending}" Margin="4,8" VerticalAlignment="Center" />
             <Button Grid.Column="2" Content="Close" Command="{Binding Close}"
                     Margin="4,8" VerticalAlignment="Center" />
-            <Button Grid.Column="3" Content="Apply" Command="{Binding ApplyPendingTags}"
+            <Button Grid.Column="3" Content="Apply Page" Command="{Binding ApplyCurrentPagePendingTags}"
+                    IsVisible="{Binding IsCollectionMode}"
+                    IsEnabled="{Binding CanApplyCurrentPage}"
+                    Padding="14,6" Margin="6,8,2,8" VerticalAlignment="Center"
+                    ToolTip.Tip="Apply pending tags only for images on the current page" />
+            <Button Grid.Column="4" Content="Apply All" Command="{Binding ApplyPendingTags}"
                     IsEnabled="{Binding CanApply}"
                     Background="{DynamicResource ToggleButtonBackgroundChecked}"
                     Foreground="{DynamicResource ToggleButtonForegroundChecked}"
-                    FontWeight="SemiBold" Padding="18,6" Margin="6,8,12,8" VerticalAlignment="Center" />
+                    FontWeight="SemiBold" Padding="18,6" Margin="4,8,12,8" VerticalAlignment="Center"
+                    ToolTip.Tip="Apply all pending tags across all pages" />
         </Grid>
     </Grid>
 </Window>

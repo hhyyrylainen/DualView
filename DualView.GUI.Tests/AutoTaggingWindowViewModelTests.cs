@@ -561,6 +561,69 @@ public class AutoTaggingWindowViewModelTests
         Assert.Equal(1L, observedOrder[2]);
     }
 
+    [Fact]
+    public async Task ApplyCurrentPagePendingTags_AppliesOnlyVisiblePageAndLeavesOtherPagesPending()
+    {
+        var media = Enumerable.Range(1, 30)
+            .Select(i => new MediaFileDTO($"img_{i}.png", $"h{i}") { Id = i, MediaType = MediaType.Png, })
+            .ToList();
+
+        // Image 2 on page 1 and image 28 on page 2 are untagged
+        var tagsByMedia = media.ToDictionary(
+            m => m.Id,
+            m => m.Id is 2 or 28
+                ? new List<AppliedTagDTO>()
+                : new List<AppliedTagDTO> { CreateTagDto(10, "existing"), });
+
+        var database = CreateConfiguredDatabase(media, tagsByMedia);
+        var backendApi = Substitute.For<IBackendAPI>();
+        backendApi.SubmitAutoTagJobAsync(Arg.Any<AutoTagSubmitRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(new AutoTagJobSubmissionResponse
+            {
+                JobId = $"job-{call.Arg<AutoTagSubmitRequest>().MediaId}",
+                Status = "Pending",
+            }));
+        backendApi.GetAutoTagJobStatusAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(new AutoTagJobStatusResponse
+            {
+                JobId = call.Arg<string>(),
+                Status = "Completed",
+                IsCompleted = true,
+                ParsedTags = [CreateTagDto(50, "new tag"),],
+            }));
+
+        using var vm = CreateViewModel(database, backendApi);
+        vm.PollInterval = TimeSpan.FromMilliseconds(10);
+
+        await vm.InitializeForCollectionAsync(1, "Piece-Meal Apply");
+        vm.TagAllMissing();
+        await WaitUntilAsync(() => !vm.IsTaggingActive && vm.TotalPendingTagCount == 2);
+
+        Assert.Equal(1, vm.CurrentPage);
+        Assert.Equal(1, vm.CurrentPagePendingTagCount);
+        Assert.True(vm.CanApplyCurrentPage);
+
+        await vm.ApplyCurrentPagePendingTagsAsync();
+
+        // Only page 1's image (ID 2) was saved; page 2's image (ID 28) remains pending
+        await database.Received(1).AddParsedAppliedTagsToMediaAsync(
+            Arg.Is<List<long>>(ids => ids.SequenceEqual(new[] { 2L, })),
+            Arg.Any<List<AppliedTagDTO>>());
+        await database.DidNotReceive().AddParsedAppliedTagsToMediaAsync(
+            Arg.Is<List<long>>(ids => ids.SequenceEqual(new[] { 28L, })),
+            Arg.Any<List<AppliedTagDTO>>());
+
+        Assert.Equal(0, vm.CurrentPagePendingTagCount);
+        Assert.False(vm.CanApplyCurrentPage);
+        Assert.Equal(1, vm.TotalPendingTagCount);
+        Assert.True(vm.CanApply);
+
+        // Switching to page 2 shows its pending tag and enables Apply Page again
+        vm.GoToNextPage();
+        Assert.Equal(1, vm.CurrentPagePendingTagCount);
+        Assert.True(vm.CanApplyCurrentPage);
+    }
+
     private static IClientDatabaseService CreateConfiguredDatabase(List<MediaFileDTO> media,
         Dictionary<long, List<AppliedTagDTO>> tagsByMedia)
     {
