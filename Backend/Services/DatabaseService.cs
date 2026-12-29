@@ -3603,7 +3603,7 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
         int totalItems = allItems.Count;
         var pagedItems = allItems.Skip(itemPage * pageSize).Take(pageSize).ToList();
 
-        return new Tuple<List<ConfiguredMediaInfo>, int>(pagedItems, (int)Math.Ceiling(totalItems / (double)pageSize));
+        return new Tuple<List<ConfiguredMediaInfo>, int>(pagedItems, totalItems);
     }
 
     Task IClientDatabaseService.AddMediaToFolder(long mediaConfigurationId, string folderPath, bool canCreateRootFolder)
