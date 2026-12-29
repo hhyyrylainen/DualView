@@ -86,7 +86,7 @@
                 </StackPanel>
 
                 <Button Content="Prompt..." Command="{Binding TogglePromptPanel}" Margin="0,0,6,0"
-                        ToolTip.Tip="View or customize the image tagging prompt for this session" />
+                        ToolTip.Tip="Customize the window-specific prompt addition with {0} (collection name) and {1} (existing tags)" />
                 <Button Content="{Binding WarningsButtonText}" Command="{Binding ToggleWarningsPanel}"
                         Margin="0,0,6,0"
                         ToolTip.Tip="Show or hide warnings about unparseable AI tags and errors" />
@@ -98,7 +98,7 @@
                        Margin="8,0,12,0" FontWeight="SemiBold" />
         </Grid>
 
-        <!-- Banners & Optional Session Prompt Editor -->
+        <!-- Banners, Optional Prompt Editor & Pagination -->
         <StackPanel Grid.Row="1">
             <Grid ColumnDefinitions="*,Auto" Background="#FFF4D6" IsVisible="{Binding !IsConfigured}" MinHeight="38">
                 <TextBlock Grid.Column="0" VerticalAlignment="Center" Margin="10,6" TextWrapping="Wrap"
@@ -108,13 +108,22 @@
 
             <Border Background="#F7F7F7" BorderBrush="#DCDCDC" BorderThickness="0,0,0,1"
                     Padding="10,8" IsVisible="{Binding IsPromptPanelOpen}">
-                <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*">
-                    <TextBlock Grid.Row="0" Text="Session tagging prompt (existing tags are automatically appended when re-tagging):"
-                               FontWeight="SemiBold" Margin="0,0,0,4" />
-                    <TextBox Grid.Row="1" Text="{Binding SessionPrompt}"
+                <Grid RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="*,Auto" RowSpacing="4">
+                    <TextBlock Grid.Row="0" Grid.Column="0"
+                               Text="Window-specific prompt addition:"
+                               FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <Button Grid.Row="0" Grid.Column="1" Content="Reset to Default"
+                            Command="{Binding ResetWindowPromptToDefault}"
+                            Padding="8,2" FontSize="12" />
+                    <TextBlock Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
+                               Text="{Binding PromptPlaceholderHelpText}"
+                               TextWrapping="Wrap" FontSize="12"
+                               Foreground="{DynamicResource LightText}" />
+                    <TextBox Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2"
+                             Text="{Binding WindowPromptTemplate}"
                              AcceptsReturn="True" TextWrapping="Wrap"
                              MinHeight="64" MaxHeight="140"
-                             PlaceholderText="Enter prompt for image tagging model" />
+                             PlaceholderText="Enter custom prompt text to append to the default prompt" />
                 </Grid>
             </Border>
 

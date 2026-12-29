@@ -198,7 +198,10 @@ public class AutoTaggingWindowViewModelTests
         await WaitUntilAsync(() => !vm.IsTaggingActive && vm.VisibleItems[0].State == AutoTagItemState.Completed);
 
         Assert.NotNull(capturedRequest);
-        Assert.Equal(["cat",], capturedRequest.ExistingTags);
+        Assert.Null(capturedRequest.ExistingTags);
+        Assert.Equal(
+            "Return tags only.\nThis image is part of collection 'Test Collection' where the name may give clues as to the content. Already known tags on the image are: cat",
+            capturedRequest.CustomPrompt);
 
         var item = vm.VisibleItems[0];
         Assert.Equal(["cat",], item.ExistingTags.Select(t => t.Text).ToList());
@@ -622,6 +625,78 @@ public class AutoTaggingWindowViewModelTests
         vm.GoToNextPage();
         Assert.Equal(1, vm.CurrentPagePendingTagCount);
         Assert.True(vm.CanApplyCurrentPage);
+    }
+
+    [Fact]
+    public void BuildCombinedPrompt_FormatsCollectionNameAndFirstTwentyTagsOrNoKnownTags()
+    {
+        var noTagsPrompt = AutoTaggingWindowViewModel.BuildCombinedPrompt(
+            "Base prompt.",
+            AutoTaggingWindowViewModel.DefaultWindowPromptTemplate,
+            "Beach Photos",
+            []);
+
+        Assert.Equal(
+            "Base prompt.\nThis image is part of collection 'Beach Photos' where the name may give clues as to the content. Already known tags on the image are: no tags are yet known for this image",
+            noTagsPrompt);
+
+        var twentyFiveTags = Enumerable.Range(1, 25).Select(i => $"tag{i}").ToList();
+        var cappedPrompt = AutoTaggingWindowViewModel.BuildCombinedPrompt(
+            "Base prompt.",
+            "Collection={0}; Tags={1}; Literal={keep}",
+            "Series {1}",
+            twentyFiveTags);
+
+        var expectedFirst20 = string.Join(", ", Enumerable.Range(1, 20).Select(i => $"tag{i}"));
+        Assert.Equal(
+            $"Base prompt.\nCollection=Series {{1}}; Tags={expectedFirst20}; Literal={{keep}}",
+            cappedPrompt);
+    }
+
+    [Fact]
+    public async Task CustomWindowPrompt_IsRememberedAndCombinedWithSettingsDefaultOnRequests()
+    {
+        var database = CreateConfiguredDatabase(
+            [new MediaFileDTO("hero.png", "h1") { Id = 1, MediaType = MediaType.Png, },],
+            new Dictionary<long, List<AppliedTagDTO>>
+            {
+                [1] = [],
+            });
+        database.GetCollectionAsync(1).Returns(new CollectionDTO("Sci-Fi Concept Art") { Id = 1, });
+
+        AutoTagSubmitRequest? capturedRequest = null;
+        var backendApi = Substitute.For<IBackendAPI>();
+        backendApi.SubmitAutoTagJobAsync(Arg.Any<AutoTagSubmitRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                capturedRequest = call.Arg<AutoTagSubmitRequest>();
+                return Task.FromResult(new AutoTagJobSubmissionResponse { JobId = "job-1", Status = "Pending", });
+            });
+        backendApi.GetAutoTagJobStatusAsync("job-1", Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(new AutoTagJobStatusResponse
+            {
+                JobId = "job-1",
+                Status = "Completed",
+                IsCompleted = true,
+                ParsedTags = [CreateTagDto(1, "spaceship"),],
+            }));
+
+        using var vm = CreateViewModel(database, backendApi);
+        vm.PollInterval = TimeSpan.FromMilliseconds(10);
+
+        await vm.InitializeForCollectionAsync(1, "Sci-Fi Concept Art");
+
+        vm.WindowPromptTemplate = "Focus on sci-fi elements from '{0}'. Known: {1}";
+        vm.TagNextUntagged();
+        await WaitUntilAsync(() => !vm.IsTaggingActive && vm.VisibleItems[0].State == AutoTagItemState.Completed);
+
+        Assert.NotNull(capturedRequest);
+        Assert.Equal(
+            "Return tags only.\nFocus on sci-fi elements from 'Sci-Fi Concept Art'. Known: no tags are yet known for this image",
+            capturedRequest.CustomPrompt);
+
+        vm.ResetWindowPromptToDefault();
+        Assert.Equal(AutoTaggingWindowViewModel.DefaultWindowPromptTemplate, vm.WindowPromptTemplate);
     }
 
     private static IClientDatabaseService CreateConfiguredDatabase(List<MediaFileDTO> media,

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
@@ -24,9 +25,16 @@ public enum AutoTagFilterMode
     HasNewTags,
 }
 
-public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
+public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
 {
     public const int MaxConcurrentJobs = 2;
+    public const int MaxExistingTagsInPrompt = 20;
+
+    public const string DefaultWindowPromptTemplate =
+        "This image is part of collection '{0}' where the name may give clues as to the content. " +
+        "Already known tags on the image are: {1}";
+
+    public const string NoKnownTagsText = "no tags are yet known for this image";
 
     private readonly ILogger<AutoTaggingWindowViewModel>? logger;
     private readonly IClientDatabaseService? databaseService;
@@ -47,7 +55,7 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
     private CancellationTokenSource? taggingCts;
     private Action? onTagsApplied;
     private string defaultPromptFromSettings = DualViewSettings.DefaultAIRunManagerImageTaggingPrompt;
-    private bool promptCustomizedInSession;
+    private string collectionName = string.Empty;
     private int activeJobCount;
     private int queuedJobCount;
     private bool isProcessingQueue;
@@ -60,9 +68,9 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
     public AutoTaggingWindowViewModel()
     {
         Title = "DualView - Automatic Tagging (Sample Collection)";
+        collectionName = "Sample Collection";
         IsCollectionMode = true;
         IsConfigured = true;
-        SessionPrompt = DualViewSettings.DefaultAIRunManagerImageTaggingPrompt;
 
         var sampleItem = new AutoTaggingItemViewModel();
         allItems.Add(sampleItem);
@@ -162,15 +170,15 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
         set => SetProperty(ref field, value);
     }
 
-    public string SessionPrompt
+    public string WindowPromptTemplate
     {
         get;
-        set
-        {
-            if (SetProperty(ref field, value))
-                promptCustomizedInSession = !string.Equals(value, defaultPromptFromSettings, StringComparison.Ordinal);
-        }
-    } = DualViewSettings.DefaultAIRunManagerImageTaggingPrompt;
+        set => SetProperty(ref field, value);
+    } = DefaultWindowPromptTemplate;
+
+    public string PromptPlaceholderHelpText =>
+        "Placeholders: {0} = collection name, {1} = first 20 already-known tags on the image " +
+        $"(or \"{NoKnownTagsText}\" when none). Appended after a newline to the default prompt from Settings.";
 
     public AutoTagFilterMode FilterMode
     {
@@ -281,7 +289,7 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
     public event EventHandler? CloseRequested;
     public event EventHandler? ScrollToTopRequested;
 
-    public async Task InitializeForCollectionAsync(long collectionId, string? collectionName = null,
+    public async Task InitializeForCollectionAsync(long collectionId, string? fallbackCollectionName = null,
         Action? appliedCallback = null)
     {
         if (databaseService == null)
@@ -291,7 +299,8 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
         await RunOnUiThreadAsync(() =>
         {
             IsCollectionMode = true;
-            Title = $"DualView - Automatic Tagging ({collectionName ?? $"Collection {collectionId}"})";
+            collectionName = fallbackCollectionName ?? string.Empty;
+            Title = $"DualView - Automatic Tagging ({fallbackCollectionName ?? $"Collection {collectionId}"})";
             IsLoading = true;
             StatusMessage = "Loading collection images and existing tags...";
         });
@@ -325,7 +334,14 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
                 }
 
                 if (collection != null)
+                {
+                    collectionName = collection.Name;
                     Title = $"DualView - Automatic Tagging ({collection.Name})";
+                }
+                else
+                {
+                    collectionName = fallbackCollectionName ?? string.Empty;
+                }
 
                 ClearItems();
                 foreach (var item in preparedItems)
@@ -381,6 +397,7 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
             }
 
             var existing = await databaseService.GetMediaAppliedTagsAsync(mediaId);
+            var resolvedCollectionName = await ResolveMediaCollectionNameAsync(mediaId);
             var item = CreateItemViewModel(media, existing, null);
 
             await RunOnUiThreadAsync(() =>
@@ -391,6 +408,7 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
                     return;
                 }
 
+                collectionName = resolvedCollectionName;
                 Title = $"DualView - Automatic Tagging ({media.OriginalFileName})";
                 ClearItems();
                 allItems.Add(item);
@@ -659,9 +677,53 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
         }
     }
 
+    public static string FormatWindowPrompt(string? windowPromptTemplate, string targetCollectionName,
+        IReadOnlyCollection<string>? existingTags)
+    {
+        if (string.IsNullOrWhiteSpace(windowPromptTemplate))
+            return string.Empty;
+
+        var firstTags = existingTags == null
+            ? []
+            : existingTags
+                .Select(t => t.Trim())
+                .Where(t => t.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(MaxExistingTagsInPrompt)
+                .ToList();
+
+        var tagsText = firstTags.Count > 0
+            ? string.Join(", ", firstTags)
+            : NoKnownTagsText;
+
+        var safeCollectionName = targetCollectionName ?? string.Empty;
+
+        return PromptPlaceholderRegex().Replace(windowPromptTemplate, match =>
+            match.Groups[1].Value == "0" ? safeCollectionName : tagsText);
+    }
+
+    public static string BuildCombinedPrompt(string defaultSettingsPrompt, string? windowPromptTemplate,
+        string targetCollectionName, IReadOnlyCollection<string>? existingTags)
+    {
+        var basePrompt = string.IsNullOrWhiteSpace(defaultSettingsPrompt)
+            ? DualViewSettings.DefaultAIRunManagerImageTaggingPrompt
+            : defaultSettingsPrompt.Trim();
+
+        var formattedAddition = FormatWindowPrompt(windowPromptTemplate, targetCollectionName, existingTags).Trim();
+        if (string.IsNullOrWhiteSpace(formattedAddition))
+            return basePrompt;
+
+        return $"{basePrompt}\n{formattedAddition}";
+    }
+
     public void TogglePromptPanel()
     {
         IsPromptPanelOpen = !IsPromptPanelOpen;
+    }
+
+    public void ResetWindowPromptToDefault()
+    {
+        WindowPromptTemplate = DefaultWindowPromptTemplate;
     }
 
     public void ToggleWarningsPanel()
@@ -999,7 +1061,7 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
         try
         {
             List<string> existingTags = [];
-            string? customPrompt = null;
+            string fullPrompt = string.Empty;
 
             await RunOnUiThreadAsync(() =>
             {
@@ -1010,14 +1072,15 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
                 item.StatusText = "Submitting...";
                 item.ErrorText = null;
                 existingTags = item.GetAllCurrentTagTexts();
-                customPrompt = string.IsNullOrWhiteSpace(SessionPrompt) ? null : SessionPrompt.Trim();
+                fullPrompt = BuildCombinedPrompt(defaultPromptFromSettings, WindowPromptTemplate, collectionName,
+                    existingTags);
             });
 
             var request = new AutoTagSubmitRequest
             {
                 MediaId = item.MediaId,
-                CustomPrompt = customPrompt,
-                ExistingTags = existingTags.Count > 0 ? existingTags : null,
+                CustomPrompt = fullPrompt,
+                ExistingTags = null,
             };
 
             var submission = await backendAPI!.SubmitAutoTagJobAsync(request, cancellationToken);
@@ -1235,11 +1298,6 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
 
                 IsConfigured = configured;
                 defaultPromptFromSettings = effectivePrompt;
-                if (!promptCustomizedInSession)
-                {
-                    SessionPrompt = effectivePrompt;
-                    promptCustomizedInSession = false;
-                }
             });
         }
         catch (Exception e)
@@ -1399,6 +1457,32 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(CurrentPagePendingTagCount));
         OnPropertyChanged(nameof(CanApplyCurrentPage));
     }
+
+    private async Task<string> ResolveMediaCollectionNameAsync(long mediaId)
+    {
+        if (databaseService == null)
+            return string.Empty;
+
+        try
+        {
+            var collectionIds = await databaseService.GetMediaCollectionsAsync(mediaId);
+            if (collectionIds is { Count: > 0 })
+            {
+                var collection = await databaseService.GetCollectionAsync(collectionIds[0]);
+                if (collection != null)
+                    return collection.Name;
+            }
+        }
+        catch (Exception e)
+        {
+            logger?.LogDebug(e, "Could not resolve collection name for media {MediaId}", mediaId);
+        }
+
+        return string.Empty;
+    }
+
+    [GeneratedRegex(@"\{([01])\}")]
+    private static partial Regex PromptPlaceholderRegex();
 
     private Task RunOnUiThreadAsync(Action action)
     {
