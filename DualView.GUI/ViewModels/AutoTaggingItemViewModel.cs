@@ -1,0 +1,455 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Media;
+using Avalonia.Threading;
+using DualView.Shared.Models.DTO;
+using DualView.Shared.Models.Enums;
+using DualView.Shared.Services;
+using DualView.Shared.Utils;
+
+namespace DualView.GUI.ViewModels;
+
+public enum AutoTagItemState
+{
+    Idle,
+    Queued,
+    Submitting,
+    Running,
+    Completed,
+    Failed,
+    Unsupported,
+}
+
+public sealed class AutoTagExistingTagViewModel(string text) : ViewModelBase
+{
+    public string Text { get; } = text;
+}
+
+public sealed class AutoTagPendingTagViewModel : ViewModelBase
+{
+    private readonly Action<AutoTagPendingTagViewModel> removeAction;
+
+    public AutoTagPendingTagViewModel(AppliedTagDTO tag, string text, bool isManual,
+        Action<AutoTagPendingTagViewModel> removeAction)
+    {
+        Tag = tag;
+        Text = text;
+        IsManual = isManual;
+        this.removeAction = removeAction;
+    }
+
+    public AppliedTagDTO Tag { get; }
+    public string Text { get; }
+    public bool IsManual { get; }
+
+    public string ToolTipText => IsManual
+        ? "Manually added tag (pending apply). Click ✕ to remove."
+        : "AI-suggested tag (pending apply). Click ✕ to reject.";
+
+    public void Remove()
+    {
+        removeAction(this);
+    }
+}
+
+public sealed class AutoTagWarningViewModel : ViewModelBase
+{
+    private readonly Action<AutoTagWarningViewModel> openTagManagerAction;
+    private readonly Action<AutoTagWarningViewModel> dismissAction;
+
+    public AutoTagWarningViewModel(long mediaId, string mediaName, string rawTag, string? customMessage,
+        Action<AutoTagWarningViewModel> openTagManagerAction, Action<AutoTagWarningViewModel> dismissAction)
+    {
+        MediaId = mediaId;
+        MediaName = mediaName;
+        RawTag = rawTag;
+        Message = customMessage ?? $"Unparseable tag \"{rawTag}\" on {mediaName}";
+        this.openTagManagerAction = openTagManagerAction;
+        this.dismissAction = dismissAction;
+    }
+
+    public long MediaId { get; }
+    public string MediaName { get; }
+    public string RawTag { get; }
+    public string Message { get; }
+    public bool HasRawTag => !string.IsNullOrEmpty(RawTag);
+
+    public void CreateInTagManager()
+    {
+        openTagManagerAction(this);
+    }
+
+    public void Dismiss()
+    {
+        dismissAction(this);
+    }
+}
+
+public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
+{
+    private readonly IClientDatabaseService? databaseService;
+    private readonly Action<AutoTaggingItemViewModel>? requestAutoTag;
+    private readonly Action? onPendingTagsChanged;
+
+    private int suggestionVersion;
+    private bool isAddingTag;
+    private bool disposed;
+
+    // Design-time constructor
+    public AutoTaggingItemViewModel()
+    {
+        MediaId = 1;
+        FileName = "example_image.png";
+        MediaType = MediaType.Png;
+        DimensionsText = "1024x768";
+        Viewer = new MediaViewerViewModel
+        {
+            Name = FileName,
+            ShowingThumbnail = true,
+            ShowName = false,
+            AllowSelection = false,
+            AllowSelectionOnClick = false,
+        };
+        ExistingTags.Add(new AutoTagExistingTagViewModel("outdoor"));
+        ExistingTags.Add(new AutoTagExistingTagViewModel("blue sky"));
+        PendingTags.Add(new AutoTagPendingTagViewModel(
+            new AppliedTagDTO(0, 1) { Tag = new TagDTO("clouds") { Id = 1 } },
+            "clouds", false, RemovePendingTag));
+        PendingTags.Add(new AutoTagPendingTagViewModel(
+            new AppliedTagDTO(0, 2) { Tag = new TagDTO("sunny") { Id = 2 } },
+            "sunny", false, RemovePendingTag));
+        StatusText = "Done (+2 new)";
+        State = AutoTagItemState.Completed;
+    }
+
+    public AutoTaggingItemViewModel(MediaFileDTO media, IEnumerable<AppliedTagDTO> existingTags,
+        MediaViewerViewModel viewer, IClientDatabaseService? databaseService,
+        Action<AutoTaggingItemViewModel>? requestAutoTag, Action? onPendingTagsChanged)
+    {
+        MediaId = media.Id;
+        FileName = media.OriginalFileName;
+        MediaType = media.MediaType;
+        DimensionsText = media.Width > 0 && media.Height > 0
+            ? $"{media.Width}x{media.Height}"
+            : media.MediaType.ToString();
+        Viewer = viewer;
+        this.databaseService = databaseService;
+        this.requestAutoTag = requestAutoTag;
+        this.onPendingTagsChanged = onPendingTagsChanged;
+
+        foreach (var tagText in existingTags
+                     .Select(AppliedTagText.ToText)
+                     .Distinct(StringComparer.OrdinalIgnoreCase)
+                     .OrderBy(t => t, StringComparer.OrdinalIgnoreCase))
+        {
+            ExistingTags.Add(new AutoTagExistingTagViewModel(tagText));
+        }
+
+        if (!IsSupportedImage)
+        {
+            State = AutoTagItemState.Unsupported;
+            StatusText = $"Unsupported ({MediaType})";
+        }
+    }
+
+    public long MediaId { get; }
+    public string FileName { get; }
+    public MediaType MediaType { get; }
+    public string DimensionsText { get; }
+    public MediaViewerViewModel Viewer { get; }
+
+    public ObservableCollection<AutoTagExistingTagViewModel> ExistingTags { get; } = new();
+    public ObservableCollection<AutoTagPendingTagViewModel> PendingTags { get; } = new();
+
+    public bool IsSupportedImage => MediaType.IsImage();
+    public bool HasExistingTags => ExistingTags.Count > 0;
+    public bool HasPendingTags => PendingTags.Count > 0;
+    public bool HasAnyTags => ExistingTags.Count > 0 || PendingTags.Count > 0;
+    public bool HasNoTags => !HasAnyTags;
+    public bool IsUntagged => ExistingTags.Count == 0 && PendingTags.Count == 0;
+
+    public AutoTagItemState State
+    {
+        get;
+        set
+        {
+            if (SetProperty(ref field, value))
+            {
+                OnPropertyChanged(nameof(IsQueuedOrRunning));
+                OnPropertyChanged(nameof(CanAutoTag));
+                OnPropertyChanged(nameof(StatusBrush));
+            }
+        }
+    } = AutoTagItemState.Idle;
+
+    public bool IsQueuedOrRunning =>
+        State is AutoTagItemState.Queued or AutoTagItemState.Submitting or AutoTagItemState.Running;
+
+    public bool CanAutoTag => IsSupportedImage && !IsQueuedOrRunning;
+
+    public IBrush StatusBrush => State switch
+    {
+        AutoTagItemState.Failed => Brushes.Firebrick,
+        AutoTagItemState.Completed => Brushes.ForestGreen,
+        AutoTagItemState.Queued or AutoTagItemState.Submitting or AutoTagItemState.Running => Brushes.RoyalBlue,
+        _ => Brushes.DimGray,
+    };
+
+    public string StatusText
+    {
+        get;
+        set => SetProperty(ref field, value);
+    } = string.Empty;
+
+    public string? ErrorText
+    {
+        get;
+        set
+        {
+            if (SetProperty(ref field, value))
+                OnPropertyChanged(nameof(HasError));
+        }
+    }
+
+    public bool HasError => !string.IsNullOrEmpty(ErrorText);
+
+    public string UnparseableSummary
+    {
+        get;
+        private set
+        {
+            if (SetProperty(ref field, value))
+                OnPropertyChanged(nameof(HasUnparseableSummary));
+        }
+    } = string.Empty;
+
+    public bool HasUnparseableSummary => !string.IsNullOrEmpty(UnparseableSummary);
+
+    public string TagInputText
+    {
+        get;
+        set => SetProperty(ref field, value);
+    } = string.Empty;
+
+    public List<string> Suggestions
+    {
+        get;
+        private set => SetProperty(ref field, value);
+    } = new();
+
+    public string? SelectedSuggestion
+    {
+        get;
+        set => SetProperty(ref field, value);
+    }
+
+    public IBrush InputBackground => IsInputInvalid ? Brushes.LightCoral : Brushes.Transparent;
+
+    public bool IsInputInvalid
+    {
+        get;
+        private set
+        {
+            if (SetProperty(ref field, value))
+                OnPropertyChanged(nameof(InputBackground));
+        }
+    }
+
+    public void RequestAutoTag()
+    {
+        if (!CanAutoTag)
+            return;
+
+        requestAutoTag?.Invoke(this);
+    }
+
+    public void ClearPendingTags()
+    {
+        if (PendingTags.Count == 0)
+            return;
+
+        PendingTags.Clear();
+        NotifyTagStateChanged();
+    }
+
+    public List<string> GetAllCurrentTagTexts()
+    {
+        return ExistingTags.Select(t => t.Text)
+            .Concat(PendingTags.Select(t => t.Text))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public int AppendPendingTags(IEnumerable<AppliedTagDTO> tags, bool isManual)
+    {
+        var existingSet = new HashSet<string>(
+            ExistingTags.Select(t => t.Text).Concat(PendingTags.Select(t => t.Text)),
+            StringComparer.OrdinalIgnoreCase);
+
+        var addedCount = 0;
+        foreach (var tag in tags)
+        {
+            var text = AppliedTagText.ToText(tag);
+            if (string.IsNullOrWhiteSpace(text) || !existingSet.Add(text))
+                continue;
+
+            PendingTags.Add(new AutoTagPendingTagViewModel(tag, text, isManual, RemovePendingTag));
+            ++addedCount;
+        }
+
+        if (addedCount > 0)
+            NotifyTagStateChanged();
+
+        return addedCount;
+    }
+
+    public void PromotePendingTagsToExisting()
+    {
+        if (PendingTags.Count == 0)
+            return;
+
+        var combined = ExistingTags.Select(t => t.Text)
+            .Concat(PendingTags.Select(t => t.Text))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(t => t, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        ExistingTags.Clear();
+        foreach (var tagText in combined)
+            ExistingTags.Add(new AutoTagExistingTagViewModel(tagText));
+
+        PendingTags.Clear();
+        NotifyTagStateChanged();
+    }
+
+    public void SetUnparseableTags(IReadOnlyList<string> unparseableTags)
+    {
+        UnparseableSummary = unparseableTags.Count == 0
+            ? string.Empty
+            : "Unparseable AI tags: " + string.Join(", ", unparseableTags);
+    }
+
+    public async Task LoadSuggestionsAsync(string search)
+    {
+        var version = ++suggestionVersion;
+        if (databaseService == null || search.Trim().Length == 0)
+        {
+            Suggestions = [];
+            return;
+        }
+
+        try
+        {
+            var found = await databaseService.GetTagSuggestionsAsync(search, 50);
+            if (version != suggestionVersion || disposed)
+                return;
+
+            await RunOnUiThreadAsync(() =>
+            {
+                if (version == suggestionVersion && !disposed)
+                    Suggestions = found;
+            });
+        }
+        catch (Exception)
+        {
+            // Ignore transient suggestion errors while typing
+        }
+    }
+
+    public void AddManualTag()
+    {
+        _ = AddManualTagAsync(TagInputText);
+    }
+
+    public async Task AddManualTagAsync(string text)
+    {
+        if (isAddingTag || databaseService == null || string.IsNullOrWhiteSpace(text))
+            return;
+
+        isAddingTag = true;
+        try
+        {
+            AppliedTagDTO? parsedTag;
+            try
+            {
+                parsedTag = await databaseService.ParseTagAsync(text.Trim());
+                if (parsedTag == null)
+                {
+                    await FlashInvalidAsync();
+                    return;
+                }
+            }
+            catch (Exception)
+            {
+                await FlashInvalidAsync();
+                return;
+            }
+
+            await RunOnUiThreadAsync(() =>
+            {
+                if (disposed)
+                    return;
+
+                AppendPendingTags([parsedTag], isManual: true);
+                TagInputText = string.Empty;
+                SelectedSuggestion = null;
+            });
+        }
+        finally
+        {
+            isAddingTag = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (disposed)
+            return;
+
+        disposed = true;
+        Viewer.Dispose();
+    }
+
+    private void RemovePendingTag(AutoTagPendingTagViewModel tag)
+    {
+        if (PendingTags.Remove(tag))
+            NotifyTagStateChanged();
+    }
+
+    private void NotifyTagStateChanged()
+    {
+        OnPropertyChanged(nameof(HasExistingTags));
+        OnPropertyChanged(nameof(HasPendingTags));
+        OnPropertyChanged(nameof(HasAnyTags));
+        OnPropertyChanged(nameof(HasNoTags));
+        OnPropertyChanged(nameof(IsUntagged));
+        onPendingTagsChanged?.Invoke();
+    }
+
+    private async Task FlashInvalidAsync()
+    {
+        for (var flash = 0; flash < 2; ++flash)
+        {
+            await RunOnUiThreadAsync(() => IsInputInvalid = true);
+            await Task.Delay(250);
+            await RunOnUiThreadAsync(() => IsInputInvalid = false);
+            if (flash == 0)
+                await Task.Delay(150);
+        }
+    }
+
+    private static Task RunOnUiThreadAsync(Action action)
+    {
+        if (Application.Current == null || Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+            return Task.CompletedTask;
+        }
+
+        return Dispatcher.UIThread.InvokeAsync(action).GetTask();
+    }
+}

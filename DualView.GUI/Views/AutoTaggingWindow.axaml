@@ -1,0 +1,318 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:DualView.GUI.ViewModels"
+        xmlns:controls="clr-namespace:DualView.GUI.Controls"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d" d:DesignWidth="1200" d:DesignHeight="800"
+        Width="1240" Height="820" MinWidth="780" MinHeight="480"
+        x:Class="DualView.GUI.Views.AutoTaggingWindow"
+        x:DataType="vm:AutoTaggingWindowViewModel"
+        Icon="/Assets/logo.ico"
+        Title="{Binding Title}">
+
+    <Design.DataContext>
+        <vm:AutoTaggingWindowViewModel />
+    </Design.DataContext>
+
+    <Window.Styles>
+        <Style Selector="Border.existing-tag">
+            <Setter Property="Background" Value="#E6EBF0" />
+            <Setter Property="BorderBrush" Value="#C4CED8" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="7,3" />
+            <Setter Property="Margin" Value="0,0,6,6" />
+        </Style>
+        <Style Selector="Border.pending-tag">
+            <Setter Property="Background" Value="#C8F2D0" />
+            <Setter Property="BorderBrush" Value="#5CB874" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="7,2,3,2" />
+            <Setter Property="Margin" Value="0,0,6,6" />
+        </Style>
+        <Style Selector="Button.reject-tag">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="4,0" />
+            <Setter Property="Margin" Value="4,0,0,0" />
+            <Setter Property="MinHeight" Value="18" />
+            <Setter Property="MinWidth" Value="18" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="#255D35" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.reject-tag:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="#A5E3B3" />
+            <Setter Property="Foreground" Value="#8B0000" />
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="Auto,Auto,*,Auto">
+        <!-- Top Action Toolbar -->
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Background="#F0F0F0" MinHeight="44">
+            <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,6">
+                <Button Content="Tag Next Untagged" Command="{Binding TagNextUntagged}"
+                        IsVisible="{Binding IsCollectionMode}"
+                        IsEnabled="{Binding CanTagMissing}"
+                        Margin="0,0,6,0"
+                        ToolTip.Tip="Send the next image with 0 tags to AIRunManager" />
+                <Button Content="Tag All Missing" Command="{Binding TagAllMissing}"
+                        IsVisible="{Binding IsCollectionMode}"
+                        IsEnabled="{Binding CanTagMissing}"
+                        Margin="0,0,6,0"
+                        ToolTip.Tip="Queue all images with 0 tags (2 pending jobs at once)" />
+                <Button Content="Tag All" Command="{Binding TagAll}"
+                        IsVisible="{Binding IsCollectionMode}"
+                        IsEnabled="{Binding CanTagAll}"
+                        Margin="0,0,6,0"
+                        ToolTip.Tip="Queue all images, sending existing tags so new tags are appended" />
+                <Button Content="Auto-Tag Image" Command="{Binding TagAll}"
+                        IsVisible="{Binding IsSingleImageMode}"
+                        IsEnabled="{Binding CanTagAll}"
+                        Margin="0,0,6,0"
+                        ToolTip.Tip="Send this image (with any existing tags) to AIRunManager" />
+                <Button Content="Stop" Command="{Binding StopTagging}"
+                        IsEnabled="{Binding IsTaggingActive}"
+                        Margin="0,0,10,0" />
+
+                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"
+                            IsVisible="{Binding IsCollectionMode}" Margin="0,0,10,0">
+                    <TextBlock Text="Show:" VerticalAlignment="Center" />
+                    <ComboBox ItemsSource="{Binding FilterOptions}" SelectedValue="{Binding FilterMode}"
+                              MinWidth="120" />
+                </StackPanel>
+
+                <Button Content="Prompt..." Command="{Binding TogglePromptPanel}" Margin="0,0,6,0"
+                        ToolTip.Tip="View or customize the image tagging prompt for this session" />
+                <Button Content="{Binding WarningsButtonText}" Command="{Binding ToggleWarningsPanel}"
+                        Margin="0,0,6,0"
+                        ToolTip.Tip="Show or hide warnings about unparseable AI tags and errors" />
+                <Button Content="Tag Manager" Command="{Binding OpenTagManager}"
+                        ToolTip.Tip="Open the Tag Manager to add missing tags or aliases" />
+            </WrapPanel>
+
+            <TextBlock Grid.Column="1" Text="{Binding SummaryText}" VerticalAlignment="Center"
+                       Margin="8,0,12,0" FontWeight="SemiBold" />
+        </Grid>
+
+        <!-- Banners & Optional Session Prompt Editor -->
+        <StackPanel Grid.Row="1">
+            <Grid ColumnDefinitions="*,Auto" Background="#FFF4D6" IsVisible="{Binding !IsConfigured}" MinHeight="38">
+                <TextBlock Grid.Column="0" VerticalAlignment="Center" Margin="10,6" TextWrapping="Wrap"
+                           Text="AI Run Manager URL and API key must be configured in Settings before automatic tagging can be used." />
+                <Button Grid.Column="1" Content="Open Settings" Command="{Binding OpenSettings}" Margin="6" />
+            </Grid>
+
+            <Border Background="#F7F7F7" BorderBrush="#DCDCDC" BorderThickness="0,0,0,1"
+                    Padding="10,8" IsVisible="{Binding IsPromptPanelOpen}">
+                <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*">
+                    <TextBlock Grid.Row="0" Text="Session tagging prompt (existing tags are automatically appended when re-tagging):"
+                               FontWeight="SemiBold" Margin="0,0,0,4" />
+                    <TextBox Grid.Row="1" Text="{Binding SessionPrompt}"
+                             AcceptsReturn="True" TextWrapping="Wrap"
+                             MinHeight="64" MaxHeight="140"
+                             PlaceholderText="Enter prompt for image tagging model" />
+                </Grid>
+            </Border>
+        </StackPanel>
+
+        <!-- Main Image List + Collapsible Warnings Panel -->
+        <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
+            <ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding VisibleItems}" Padding="8">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:AutoTaggingItemViewModel">
+                            <Border Background="White" BorderBrush="#D4D4D4" BorderThickness="1"
+                                    CornerRadius="5" Padding="10" Margin="0,0,0,8">
+                                <Grid ColumnDefinitions="164,*">
+                                    <!-- Left column: Thumbnail & Per-Image Controls -->
+                                    <StackPanel Grid.Column="0" Spacing="4" Margin="0,0,12,0">
+                                        <Border Background="{DynamicResource ImageBackground}"
+                                                BorderBrush="#E0E0E0" BorderThickness="1" CornerRadius="3"
+                                                Width="152" Height="152" HorizontalAlignment="Left">
+                                            <controls:MediaViewer DataContext="{Binding Viewer}" />
+                                        </Border>
+                                        <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" FontSize="12"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   ToolTip.Tip="{Binding FileName}" />
+                                        <TextBlock Text="{Binding DimensionsText}" FontSize="11"
+                                                   Foreground="{DynamicResource LightText}" />
+                                        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2,0,0">
+                                            <Button Content="Auto-Tag" Command="{Binding RequestAutoTag}"
+                                                    IsEnabled="{Binding CanAutoTag}"
+                                                    Padding="8,3" FontSize="12" />
+                                            <Button Content="Clear New" Command="{Binding ClearPendingTags}"
+                                                    IsVisible="{Binding HasPendingTags}"
+                                                    Padding="6,3" FontSize="12"
+                                                    ToolTip.Tip="Reject all pending new tags for this image" />
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{Binding StatusBrush}" TextWrapping="Wrap"
+                                                   IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                    </StackPanel>
+
+                                    <!-- Right column: Existing + Pending Tags + Manual Add -->
+                                    <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto,Auto">
+                                        <TextBlock Grid.Row="0" Text="Tags" FontWeight="SemiBold" FontSize="12"
+                                                   Foreground="{DynamicResource LightText}" Margin="0,0,0,6" />
+
+                                        <StackPanel Grid.Row="1" Spacing="4">
+                                            <TextBlock Text="No tags yet" FontStyle="Italic"
+                                                       Foreground="{DynamicResource LightText}"
+                                                       IsVisible="{Binding HasNoTags}" Margin="0,2,0,6" />
+
+                                            <!-- Existing tags -->
+                                            <ItemsControl ItemsSource="{Binding ExistingTags}"
+                                                          IsVisible="{Binding HasExistingTags}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <WrapPanel Orientation="Horizontal" />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="vm:AutoTagExistingTagViewModel">
+                                                        <Border Classes="existing-tag"
+                                                                ToolTip.Tip="Existing tag already on this image">
+                                                            <TextBlock Text="{Binding Text}" VerticalAlignment="Center" />
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+
+                                            <!-- Pending / new tags (green background + easy reject button) -->
+                                            <ItemsControl ItemsSource="{Binding PendingTags}"
+                                                          IsVisible="{Binding HasPendingTags}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <WrapPanel Orientation="Horizontal" />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="vm:AutoTagPendingTagViewModel">
+                                                        <Border Classes="pending-tag" ToolTip.Tip="{Binding ToolTipText}">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <TextBlock Text="{Binding Text}"
+                                                                           VerticalAlignment="Center"
+                                                                           Foreground="#12401E"
+                                                                           FontWeight="Medium" />
+                                                                <Button Content="✕" Classes="reject-tag"
+                                                                        Command="{Binding Remove}"
+                                                                        ToolTip.Tip="Reject / remove this pending tag" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+
+                                        <!-- Per-image warning / error lines -->
+                                        <StackPanel Grid.Row="2" Spacing="2" Margin="0,4,0,4">
+                                            <TextBlock Text="{Binding UnparseableSummary}"
+                                                       IsVisible="{Binding HasUnparseableSummary}"
+                                                       Foreground="#9A5B00" FontSize="12" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding ErrorText}"
+                                                       IsVisible="{Binding HasError}"
+                                                       Foreground="{DynamicResource ErrorBrush}" FontSize="12"
+                                                       TextWrapping="Wrap" />
+                                        </StackPanel>
+
+                                        <!-- Manual tag entry -->
+                                        <Grid Grid.Row="3" ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                                            <Border Grid.Column="0" Padding="1" Background="{Binding InputBackground}"
+                                                    CornerRadius="3">
+                                                <AutoCompleteBox Text="{Binding TagInputText}"
+                                                                 ItemsSource="{Binding Suggestions}"
+                                                                 FilterMode="None"
+                                                                 SelectedItem="{Binding SelectedSuggestion}"
+                                                                 MinimumPrefixLength="1"
+                                                                 TextChanged="OnManualTagTextChanged"
+                                                                 Background="Transparent"
+                                                                 PlaceholderText="Add tag manually and press Enter..." />
+                                            </Border>
+                                            <Button Grid.Column="1" Content="Add Tag" Command="{Binding AddManualTag}"
+                                                    Margin="6,0,0,0" />
+                                        </Grid>
+                                    </Grid>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+
+            <!-- Collapsible Warnings Panel for Unparseable Tags -->
+            <Border Grid.Column="1" Width="320" BorderBrush="#D0D0D0" BorderThickness="1,0,0,0"
+                    Background="#FFFDF7" IsVisible="{Binding IsWarningsPanelOpen}">
+                <Grid RowDefinitions="Auto,*">
+                    <Border Grid.Row="0" Background="#FFF4D6" Padding="8,6">
+                        <Grid ColumnDefinitions="*,Auto,Auto">
+                            <TextBlock Grid.Column="0" Text="{Binding WarningsButtonText}" FontWeight="Bold"
+                                       VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Content="Clear" Command="{Binding ClearWarnings}"
+                                    IsEnabled="{Binding HasWarnings}" Padding="6,2" FontSize="12" Margin="4,0" />
+                            <Button Grid.Column="2" Content="✕" Command="{Binding ToggleWarningsPanel}"
+                                    Padding="6,2" FontSize="12" ToolTip.Tip="Hide warnings panel" />
+                        </Grid>
+                    </Border>
+
+                    <Panel Grid.Row="1">
+                        <TextBlock Text="No unparseable tag warnings."
+                                   IsVisible="{Binding !HasWarnings}"
+                                   Foreground="{DynamicResource LightText}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Top" Margin="12,18" />
+
+                        <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{Binding Warnings}" Padding="6">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:AutoTagWarningViewModel">
+                                        <Border Background="White" BorderBrush="#E5D3A3" BorderThickness="1"
+                                                CornerRadius="4" Padding="8" Margin="0,0,0,6">
+                                            <Grid RowDefinitions="Auto,Auto">
+                                                <TextBlock Grid.Row="0" Text="{Binding Message}"
+                                                           TextWrapping="Wrap" FontSize="12" />
+                                                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6"
+                                                            HorizontalAlignment="Right" Margin="0,6,0,0">
+                                                    <Button Content="Create Tag..."
+                                                            Command="{Binding CreateInTagManager}"
+                                                            IsVisible="{Binding HasRawTag}"
+                                                            Padding="6,2" FontSize="11"
+                                                            ToolTip.Tip="Open Tag Manager prefilled with this tag name" />
+                                                    <Button Content="Dismiss" Command="{Binding Dismiss}"
+                                                            Padding="6,2" FontSize="11" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Panel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Bottom Bar with Overall Apply Button on Bottom Right -->
+        <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto,Auto" Background="#F0F0F0" MinHeight="48">
+            <StackPanel Grid.Column="0" Orientation="Vertical" VerticalAlignment="Center" Margin="12,4">
+                <TextBlock Text="{Binding PendingSummaryText}" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding StatusMessage}" FontSize="12"
+                           Foreground="{DynamicResource LightText}"
+                           TextTrimming="CharacterEllipsis"
+                           IsVisible="{Binding StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
+
+            <Button Grid.Column="1" Content="Clear Pending" Command="{Binding ClearAllPendingTags}"
+                    IsEnabled="{Binding CanClearPending}" Margin="4,8" VerticalAlignment="Center" />
+            <Button Grid.Column="2" Content="Close" Command="{Binding Close}"
+                    Margin="4,8" VerticalAlignment="Center" />
+            <Button Grid.Column="3" Content="Apply" Command="{Binding ApplyPendingTags}"
+                    IsEnabled="{Binding CanApply}"
+                    Background="{DynamicResource ToggleButtonBackgroundChecked}"
+                    Foreground="{DynamicResource ToggleButtonForegroundChecked}"
+                    FontWeight="SemiBold" Padding="18,6" Margin="6,8,12,8" VerticalAlignment="Center" />
+        </Grid>
+    </Grid>
+</Window>
