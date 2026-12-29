@@ -37,8 +37,9 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
 
     private readonly SemaphoreSlim activeJobsSemaphore = new(MaxConcurrentJobs, MaxConcurrentJobs);
     private readonly SemaphoreSlim warningReevaluationLock = new(1, 1);
-    private readonly Queue<AutoTaggingItemViewModel> jobQueue = new();
+    private readonly LinkedList<AutoTaggingItemViewModel> jobQueue = new();
     private readonly Lock queueLock = new();
+    private readonly Lock headlessUiLock = new();
     private readonly List<AutoTaggingItemViewModel> allItems = new();
     private readonly Dictionary<long, AutoTaggingItemViewModel> itemsByMediaId = new();
     private readonly List<AutoTaggingItemViewModel> filteredItems = new();
@@ -425,7 +426,7 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        EnqueueItems([nextItem]);
+        EnqueueItems([nextItem], prioritize: true);
 
         // Jump to the page containing the image being tagged so the user can review it immediately
         if (IsCollectionMode)
@@ -830,7 +831,7 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
         if (!item.IsSupportedImage || item.IsQueuedOrRunning || IsApplying)
             return;
 
-        EnqueueItems([item]);
+        EnqueueItems([item], prioritize: true);
     }
 
     private bool EnsureConfigured()
@@ -845,7 +846,7 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
         return false;
     }
 
-    private void EnqueueItems(IReadOnlyList<AutoTaggingItemViewModel> items)
+    private void EnqueueItems(IReadOnlyList<AutoTaggingItemViewModel> items, bool prioritize = false)
     {
         if (backendAPI == null || items.Count == 0)
             return;
@@ -860,16 +861,34 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
 
             cts = taggingCts;
 
-            foreach (var item in items)
+            if (prioritize)
             {
-                if (!item.IsSupportedImage || item.IsQueuedOrRunning)
-                    continue;
+                for (var i = items.Count - 1; i >= 0; --i)
+                {
+                    var item = items[i];
+                    if (!item.IsSupportedImage || item.IsQueuedOrRunning)
+                        continue;
 
-                item.State = AutoTagItemState.Queued;
-                item.StatusText = "Queued...";
-                item.ErrorText = null;
-                jobQueue.Enqueue(item);
-                ++queuedJobCount;
+                    item.State = AutoTagItemState.Queued;
+                    item.StatusText = "Queued (priority)...";
+                    item.ErrorText = null;
+                    jobQueue.AddFirst(item);
+                    ++queuedJobCount;
+                }
+            }
+            else
+            {
+                foreach (var item in items)
+                {
+                    if (!item.IsSupportedImage || item.IsQueuedOrRunning)
+                        continue;
+
+                    item.State = AutoTagItemState.Queued;
+                    item.StatusText = "Queued...";
+                    item.ErrorText = null;
+                    jobQueue.AddLast(item);
+                    ++queuedJobCount;
+                }
             }
 
             shouldStartPump = !isProcessingQueue && jobQueue.Count > 0;
@@ -919,9 +938,10 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
                 AutoTaggingItemViewModel? nextItem = null;
                 lock (queueLock)
                 {
-                    if (!cts.IsCancellationRequested && jobQueue.Count > 0)
+                    if (!cts.IsCancellationRequested && jobQueue.First != null)
                     {
-                        nextItem = jobQueue.Dequeue();
+                        nextItem = jobQueue.First.Value;
+                        jobQueue.RemoveFirst();
                         --queuedJobCount;
                         ++activeJobCount;
                     }
@@ -1353,9 +1373,16 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
         NotifyPaginationPropertiesChanged();
     }
 
-    private static Task RunOnUiThreadAsync(Action action)
+    private Task RunOnUiThreadAsync(Action action)
     {
-        if (Application.Current == null || Dispatcher.UIThread.CheckAccess())
+        if (Application.Current == null)
+        {
+            lock (headlessUiLock)
+                action();
+            return Task.CompletedTask;
+        }
+
+        if (Dispatcher.UIThread.CheckAccess())
         {
             action();
             return Task.CompletedTask;

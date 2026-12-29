@@ -476,6 +476,91 @@ public class AutoTaggingWindowViewModelTests
         Assert.Equal("keep me", vm.Warnings[0].RawTag);
     }
 
+    [Fact]
+    public async Task RequestSingleItemAutoTag_DuringLongQueue_RunsAtFrontOfQueue()
+    {
+        // Image 1 is already tagged (user will request re-tagging it); images 2..5 are untagged
+        var database = CreateConfiguredDatabase(
+            [
+                new MediaFileDTO("img1.png", "h1") { Id = 1, MediaType = MediaType.Png, },
+                new MediaFileDTO("img2.png", "h2") { Id = 2, MediaType = MediaType.Png, },
+                new MediaFileDTO("img3.png", "h3") { Id = 3, MediaType = MediaType.Png, },
+                new MediaFileDTO("img4.png", "h4") { Id = 4, MediaType = MediaType.Png, },
+                new MediaFileDTO("img5.png", "h5") { Id = 5, MediaType = MediaType.Png, },
+            ],
+            new Dictionary<long, List<AppliedTagDTO>>
+            {
+                [1] = [CreateTagDto(10, "old tag"),],
+                [2] = [],
+                [3] = [],
+                [4] = [],
+                [5] = [],
+            });
+
+        var releaseInitialJobs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var submissionOrder = new List<long>();
+        var orderLock = new Lock();
+
+        var backendApi = Substitute.For<IBackendAPI>();
+        backendApi.SubmitAutoTagJobAsync(Arg.Any<AutoTagSubmitRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var req = call.Arg<AutoTagSubmitRequest>();
+                lock (orderLock)
+                    submissionOrder.Add(req.MediaId);
+
+                return Task.FromResult(new AutoTagJobSubmissionResponse
+                {
+                    JobId = $"job-{req.MediaId}",
+                    Status = "Pending",
+                });
+            });
+        backendApi.GetAutoTagJobStatusAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                var jobId = call.Arg<string>();
+                if (jobId is "job-2" or "job-3")
+                    await releaseInitialJobs.Task;
+
+                return new AutoTagJobStatusResponse
+                {
+                    JobId = jobId,
+                    Status = "Completed",
+                    IsCompleted = true,
+                    ParsedTags = [CreateTagDto(20, "tag"),],
+                };
+            });
+
+        using var vm = CreateViewModel(database, backendApi);
+        vm.PollInterval = TimeSpan.FromMilliseconds(10);
+
+        await vm.InitializeForCollectionAsync(1, "Priority Test");
+
+        // Queue untagged images 2, 3, 4, 5 -> 2 and 3 start running, 4 and 5 stay queued
+        vm.TagAllMissing();
+        await WaitUntilAsync(() =>
+        {
+            lock (orderLock)
+                return submissionOrder.Count == 2;
+        });
+
+        // User requests re-tagging image 1 while 4 and 5 are waiting in the queue
+        vm.VisibleItems[0].RequestAutoTag();
+
+        // Let the first two active jobs finish
+        releaseInitialJobs.TrySetResult();
+
+        await WaitUntilAsync(() => !vm.IsTaggingActive && vm.VisibleItems[0].State == AutoTagItemState.Completed);
+
+        List<long> observedOrder;
+        lock (orderLock)
+            observedOrder = submissionOrder.ToList();
+
+        Assert.Equal(5, observedOrder.Count);
+        // Image 1 must be submitted immediately after the first two active jobs (index 2), ahead of queued 4 & 5
+        Assert.Equal(1L, observedOrder[2]);
+    }
+
     private static IClientDatabaseService CreateConfiguredDatabase(List<MediaFileDTO> media,
         Dictionary<long, List<AppliedTagDTO>> tagsByMedia)
     {
