@@ -21,6 +21,9 @@ public abstract class SignalRServiceBase : ISignalRService
     public event Action? OnUploadSectionsUpdated;
     public event Action<long>? OnUploadSectionUpdated;
     public event Action<long>? OnUploadSectionContentsUpdated;
+    public event Action<long>? OnTagUpdated;
+    public event Action? OnTagsUpdated;
+    public event Action? OnTagModifiersUpdated;
     public event Action? OnMissingTagsUpdated;
     public event Action<RemoteScanEventDTO>? OnRemoteScanEventRecorded;
     public event Action<string?, string?>? OnRemoteScanEventsAcknowledged;
@@ -92,6 +95,24 @@ public abstract class SignalRServiceBase : ISignalRService
         {
             Logger.LogInformation("Received upload section contents update");
             OnUploadSectionContentsUpdated?.Invoke(sectionId);
+        });
+
+        hubConnection.On(nameof(IDataHub.TagUpdated), (long tagId) =>
+        {
+            Logger.LogInformation("Received single tag update");
+            OnTagUpdated?.Invoke(tagId);
+        });
+
+        hubConnection.On(nameof(IDataHub.TagsUpdated), () =>
+        {
+            Logger.LogInformation("Received tags list update");
+            OnTagsUpdated?.Invoke();
+        });
+
+        hubConnection.On(nameof(IDataHub.TagModifiersUpdated), () =>
+        {
+            Logger.LogInformation("Received tag modifiers update");
+            OnTagModifiersUpdated?.Invoke();
         });
 
         hubConnection.On(nameof(IDataHub.MissingTagsUpdated), () => OnMissingTagsUpdated?.Invoke());

@@ -19,6 +19,9 @@ public interface ISignalRService
     public event Action? OnUploadSectionsUpdated;
     public event Action<long>? OnUploadSectionUpdated;
     public event Action<long>? OnUploadSectionContentsUpdated;
+    public event Action<long>? OnTagUpdated;
+    public event Action? OnTagsUpdated;
+    public event Action? OnTagModifiersUpdated;
     public event Action? OnMissingTagsUpdated;
     public event Action<RemoteScanEventDTO>? OnRemoteScanEventRecorded;
     public event Action<string?, string?>? OnRemoteScanEventsAcknowledged;

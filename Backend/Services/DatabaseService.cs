@@ -2792,6 +2792,7 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
 
         await dbContext.TagSuperAliases.AddAsync(new TagSuperAlias(normalizedAlias, trimmedExpanded));
         await SaveAsync();
+        await updateNotifier.NotifyTagsUpdated();
         logger.LogInformation("Created tag super alias '{Alias}'", normalizedAlias);
     }
 
@@ -2819,6 +2820,7 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
         }
 
         await SaveAsync();
+        await updateNotifier.NotifyTagsUpdated();
         logger.LogInformation("Updated tag super alias '{Alias}'", normalizedAlias);
     }
 
