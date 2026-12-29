@@ -1,4 +1,5 @@
 using System;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -22,13 +23,18 @@ public partial class AutoTaggingWindow : Window
         {
             viewModel.CloseRequested -= OnCloseRequested;
             viewModel.CloseRequested += OnCloseRequested;
+            viewModel.ScrollToTopRequested -= OnScrollToTopRequested;
+            viewModel.ScrollToTopRequested += OnScrollToTopRequested;
         }
     }
 
     protected override void OnClosed(EventArgs e)
     {
         if (DataContext is AutoTaggingWindowViewModel viewModel)
+        {
             viewModel.CloseRequested -= OnCloseRequested;
+            viewModel.ScrollToTopRequested -= OnScrollToTopRequested;
+        }
 
         base.OnClosed(e);
     }
@@ -36,6 +42,11 @@ public partial class AutoTaggingWindow : Window
     private void OnCloseRequested(object? sender, EventArgs e)
     {
         Close();
+    }
+
+    private void OnScrollToTopRequested(object? sender, EventArgs e)
+    {
+        ItemsScrollViewer.Offset = new Vector(0, 0);
     }
 
     private void OnManualTagTextChanged(object? sender, TextChangedEventArgs e)

@@ -92,9 +92,12 @@ public sealed class AutoTagWarningViewModel : ViewModelBase
 public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
 {
     private readonly IClientDatabaseService? databaseService;
+    private readonly Func<MediaViewerViewModel>? viewerFactory;
     private readonly Action<AutoTaggingItemViewModel>? requestAutoTag;
     private readonly Action? onPendingTagsChanged;
+    private readonly List<string> unparseableTags = new();
 
+    private MediaViewerViewModel? viewer;
     private int suggestionVersion;
     private bool isAddingTag;
     private bool disposed;
@@ -106,7 +109,7 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
         FileName = "example_image.png";
         MediaType = MediaType.Png;
         DimensionsText = "1024x768";
-        Viewer = new MediaViewerViewModel
+        viewer = new MediaViewerViewModel
         {
             Name = FileName,
             ShowingThumbnail = true,
@@ -117,17 +120,17 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
         ExistingTags.Add(new AutoTagExistingTagViewModel("outdoor"));
         ExistingTags.Add(new AutoTagExistingTagViewModel("blue sky"));
         PendingTags.Add(new AutoTagPendingTagViewModel(
-            new AppliedTagDTO(0, 1) { Tag = new TagDTO("clouds") { Id = 1 } },
+            new AppliedTagDTO(0, 1) { Tag = new TagDTO("clouds") { Id = 1 }, },
             "clouds", false, RemovePendingTag));
         PendingTags.Add(new AutoTagPendingTagViewModel(
-            new AppliedTagDTO(0, 2) { Tag = new TagDTO("sunny") { Id = 2 } },
+            new AppliedTagDTO(0, 2) { Tag = new TagDTO("sunny") { Id = 2 }, },
             "sunny", false, RemovePendingTag));
         StatusText = "Done (+2 new)";
         State = AutoTagItemState.Completed;
     }
 
     public AutoTaggingItemViewModel(MediaFileDTO media, IEnumerable<AppliedTagDTO> existingTags,
-        MediaViewerViewModel viewer, IClientDatabaseService? databaseService,
+        Func<MediaViewerViewModel>? viewerFactory, IClientDatabaseService? databaseService,
         Action<AutoTaggingItemViewModel>? requestAutoTag, Action? onPendingTagsChanged)
     {
         MediaId = media.Id;
@@ -136,7 +139,7 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
         DimensionsText = media.Width > 0 && media.Height > 0
             ? $"{media.Width}x{media.Height}"
             : media.MediaType.ToString();
-        Viewer = viewer;
+        this.viewerFactory = viewerFactory;
         this.databaseService = databaseService;
         this.requestAutoTag = requestAutoTag;
         this.onPendingTagsChanged = onPendingTagsChanged;
@@ -160,7 +163,12 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
     public string FileName { get; }
     public MediaType MediaType { get; }
     public string DimensionsText { get; }
-    public MediaViewerViewModel Viewer { get; }
+
+    public MediaViewerViewModel? Viewer
+    {
+        get => viewer;
+        private set => SetProperty(ref viewer, value);
+    }
 
     public ObservableCollection<AutoTagExistingTagViewModel> ExistingTags { get; } = new();
     public ObservableCollection<AutoTagPendingTagViewModel> PendingTags { get; } = new();
@@ -259,6 +267,27 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
         }
     }
 
+    /// <summary>
+    ///   Lazily creates the thumbnail viewer only when this item is visible on the active page.
+    /// </summary>
+    public void ActivateViewer()
+    {
+        if (disposed)
+            return;
+
+        if (viewer == null && viewerFactory != null)
+            Viewer = viewerFactory();
+    }
+
+    /// <summary>
+    ///   Marks the thumbnail viewer invisible when leaving the active page so off-page bitmaps are unloaded.
+    /// </summary>
+    public void DeactivateViewer()
+    {
+        if (viewer != null)
+            viewer.IsVisible = false;
+    }
+
     public void RequestAutoTag()
     {
         if (!CanAutoTag)
@@ -269,11 +298,16 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
 
     public void ClearPendingTags()
     {
+        ClearPendingTags(true);
+    }
+
+    public void ClearPendingTags(bool notifyParent)
+    {
         if (PendingTags.Count == 0)
             return;
 
         PendingTags.Clear();
-        NotifyTagStateChanged();
+        NotifyTagStateChanged(notifyParent);
     }
 
     public List<string> GetAllCurrentTagTexts()
@@ -284,7 +318,7 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
             .ToList();
     }
 
-    public int AppendPendingTags(IEnumerable<AppliedTagDTO> tags, bool isManual)
+    public int AppendPendingTags(IEnumerable<AppliedTagDTO> tags, bool isManual, bool notifyParent = true)
     {
         var existingSet = new HashSet<string>(
             ExistingTags.Select(t => t.Text).Concat(PendingTags.Select(t => t.Text)),
@@ -302,12 +336,12 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
         }
 
         if (addedCount > 0)
-            NotifyTagStateChanged();
+            NotifyTagStateChanged(notifyParent);
 
         return addedCount;
     }
 
-    public void PromotePendingTagsToExisting()
+    public void PromotePendingTagsToExisting(bool notifyParent = true)
     {
         if (PendingTags.Count == 0)
             return;
@@ -323,14 +357,30 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
             ExistingTags.Add(new AutoTagExistingTagViewModel(tagText));
 
         PendingTags.Clear();
-        NotifyTagStateChanged();
+        NotifyTagStateChanged(notifyParent);
     }
 
-    public void SetUnparseableTags(IReadOnlyList<string> unparseableTags)
+    public void SetUnparseableTags(IReadOnlyList<string> tags)
     {
-        UnparseableSummary = unparseableTags.Count == 0
-            ? string.Empty
-            : "Unparseable AI tags: " + string.Join(", ", unparseableTags);
+        unparseableTags.Clear();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var tag in tags)
+        {
+            if (!string.IsNullOrWhiteSpace(tag) && seen.Add(tag))
+                unparseableTags.Add(tag);
+        }
+
+        RefreshUnparseableSummary();
+    }
+
+    public bool RemoveUnparseableTag(string rawTag)
+    {
+        var removed = unparseableTags.RemoveAll(t => string.Equals(t, rawTag, StringComparison.OrdinalIgnoreCase));
+        if (removed == 0)
+            return false;
+
+        RefreshUnparseableSummary();
+        return true;
     }
 
     public async Task LoadSuggestionsAsync(string search)
@@ -411,23 +461,32 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
             return;
 
         disposed = true;
-        Viewer.Dispose();
+        viewer?.Dispose();
+        viewer = null;
     }
 
     private void RemovePendingTag(AutoTagPendingTagViewModel tag)
     {
         if (PendingTags.Remove(tag))
-            NotifyTagStateChanged();
+            NotifyTagStateChanged(true);
     }
 
-    private void NotifyTagStateChanged()
+    private void RefreshUnparseableSummary()
+    {
+        UnparseableSummary = unparseableTags.Count == 0
+            ? string.Empty
+            : "Unparseable AI tags: " + string.Join(", ", unparseableTags);
+    }
+
+    private void NotifyTagStateChanged(bool notifyParent)
     {
         OnPropertyChanged(nameof(HasExistingTags));
         OnPropertyChanged(nameof(HasPendingTags));
         OnPropertyChanged(nameof(HasAnyTags));
         OnPropertyChanged(nameof(HasNoTags));
         OnPropertyChanged(nameof(IsUntagged));
-        onPendingTagsChanged?.Invoke();
+        if (notifyParent)
+            onPendingTagsChanged?.Invoke();
     }
 
     private async Task FlashInvalidAsync()

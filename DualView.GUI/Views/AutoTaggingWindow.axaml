@@ -117,11 +117,32 @@
                              PlaceholderText="Enter prompt for image tagging model" />
                 </Grid>
             </Border>
+
+            <!-- Pagination Bar (Collection mode) -->
+            <Border Background="#F5F5F5" BorderBrush="#DCDCDC" BorderThickness="0,0,0,1"
+                    Padding="8,4" IsVisible="{Binding IsCollectionMode}">
+                <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="6">
+                    <TextBlock Grid.Column="0" Text="Items per page:" VerticalAlignment="Center" />
+                    <ComboBox Grid.Column="1" ItemsSource="{Binding PageSizeOptions}" SelectedValue="{Binding PageSize}"
+                              MinWidth="72" />
+                    <TextBlock Grid.Column="3" Text="{Binding PageInfoText}" VerticalAlignment="Center"
+                               Margin="0,0,8,0" Foreground="{DynamicResource LightText}" />
+                    <Button Grid.Column="4" Content="First" Command="{Binding GoToFirstPage}"
+                            IsEnabled="{Binding CanNavigateBackwards}" Padding="8,3" />
+                    <Button Grid.Column="5" Content="Previous" Command="{Binding GoToPreviousPage}"
+                            IsEnabled="{Binding CanNavigateBackwards}" Padding="8,3" />
+                    <Button Grid.Column="6" Content="Next" Command="{Binding GoToNextPage}"
+                            IsEnabled="{Binding CanNavigateForwards}" Padding="8,3" />
+                    <Button Grid.Column="7" Content="Last" Command="{Binding GoToLastPage}"
+                            IsEnabled="{Binding CanNavigateForwards}" Padding="8,3" />
+                </Grid>
+            </Border>
         </StackPanel>
 
         <!-- Main Image List + Collapsible Warnings Panel -->
         <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
-            <ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <ScrollViewer Name="ItemsScrollViewer" Grid.Column="0"
+                          HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                 <ItemsControl ItemsSource="{Binding VisibleItems}" Padding="8">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:AutoTaggingItemViewModel">
