@@ -142,8 +142,9 @@
         <!-- Main Image List + Collapsible Warnings Panel -->
         <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
             <ScrollViewer Name="ItemsScrollViewer" Grid.Column="0"
-                          HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                <ItemsControl ItemsSource="{Binding VisibleItems}" Padding="8">
+                          HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                          BringIntoViewOnFocusChange="False">
+                <ItemsControl Name="VisibleItemsControl" ItemsSource="{Binding VisibleItems}" Padding="8">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:AutoTaggingItemViewModel">
                             <Border Background="White" BorderBrush="#D4D4D4" BorderThickness="1"
@@ -285,7 +286,8 @@
                                    Foreground="{DynamicResource LightText}"
                                    HorizontalAlignment="Center" VerticalAlignment="Top" Margin="12,18" />
 
-                        <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                                      BringIntoViewOnFocusChange="False">
                             <ItemsControl ItemsSource="{Binding Warnings}" Padding="6">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:AutoTagWarningViewModel">

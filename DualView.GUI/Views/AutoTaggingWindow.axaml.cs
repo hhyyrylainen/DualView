@@ -14,6 +14,8 @@ public partial class AutoTaggingWindow : Window
     {
         InitializeComponent();
         AddHandler(KeyDownEvent, OnHandledKeyDown, RoutingStrategies.Bubble, true);
+        VisibleItemsControl.AddHandler(RequestBringIntoViewEvent, OnItemsRequestBringIntoView,
+            RoutingStrategies.Bubble);
     }
 
     protected override void OnDataContextChanged(EventArgs e)
@@ -47,6 +49,12 @@ public partial class AutoTaggingWindow : Window
     private void OnScrollToTopRequested(object? sender, EventArgs e)
     {
         ItemsScrollViewer.Offset = new Vector(0, 0);
+    }
+
+    private static void OnItemsRequestBringIntoView(object? sender, RequestBringIntoViewEventArgs e)
+    {
+        // Prevent child focus / click / layout changes from making the outer list scroll unexpectedly
+        e.Handled = true;
     }
 
     private void OnManualTagTextChanged(object? sender, TextChangedEventArgs e)
