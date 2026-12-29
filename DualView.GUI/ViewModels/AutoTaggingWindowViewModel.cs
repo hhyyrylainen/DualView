@@ -556,7 +556,7 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
     public void ClearAllPendingTags()
     {
         foreach (var item in allItems)
-            item.ClearPendingTags(notifyParent: false);
+            item.ClearPendingTagsWithoutNotification();
 
         StatusMessage = "Cleared all pending tags.";
         if (FilterMode != AutoTagFilterMode.All)

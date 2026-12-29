@@ -301,16 +301,20 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
 
     public void ClearPendingTags()
     {
-        ClearPendingTags(true);
+        if (PendingTags.Count == 0)
+            return;
+
+        PendingTags.Clear();
+        NotifyTagStateChanged(true);
     }
 
-    public void ClearPendingTags(bool notifyParent)
+    public void ClearPendingTagsWithoutNotification()
     {
         if (PendingTags.Count == 0)
             return;
 
         PendingTags.Clear();
-        NotifyTagStateChanged(notifyParent);
+        NotifyTagStateChanged(false);
     }
 
     public List<string> GetAllCurrentTagTexts()
