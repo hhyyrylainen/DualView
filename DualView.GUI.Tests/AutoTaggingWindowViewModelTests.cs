@@ -413,6 +413,69 @@ public class AutoTaggingWindowViewModelTests
         Assert.Equal("still unknown", vm.Warnings[0].RawTag);
     }
 
+    [Fact]
+    public async Task DismissUnparseableTags_ClearsAllUnparseableWarningsOnlyForThatImage()
+    {
+        var database = CreateConfiguredDatabase(
+            [
+                new MediaFileDTO("noisy.png", "h1") { Id = 1, MediaType = MediaType.Png, },
+                new MediaFileDTO("other.png", "h2") { Id = 2, MediaType = MediaType.Png, },
+            ],
+            new Dictionary<long, List<AppliedTagDTO>>
+            {
+                [1] = [],
+                [2] = [],
+            });
+
+        var noisyTags = Enumerable.Range(1, 80).Select(i => $"nonsense tag {i}").ToList();
+
+        var backendApi = Substitute.For<IBackendAPI>();
+        backendApi.SubmitAutoTagJobAsync(Arg.Any<AutoTagSubmitRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(new AutoTagJobSubmissionResponse
+            {
+                JobId = $"job-{call.Arg<AutoTagSubmitRequest>().MediaId}",
+                Status = "Pending",
+            }));
+        backendApi.GetAutoTagJobStatusAsync("job-1", Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(new AutoTagJobStatusResponse
+            {
+                JobId = "job-1",
+                Status = "Completed",
+                IsCompleted = true,
+                ParsedTags = [CreateTagDto(1, "cat"),],
+                UnparseableTags = noisyTags,
+            }));
+        backendApi.GetAutoTagJobStatusAsync("job-2", Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(new AutoTagJobStatusResponse
+            {
+                JobId = "job-2",
+                Status = "Completed",
+                IsCompleted = true,
+                ParsedTags = [],
+                UnparseableTags = ["keep me",],
+            }));
+
+        using var vm = CreateViewModel(database, backendApi);
+        vm.PollInterval = TimeSpan.FromMilliseconds(10);
+
+        await vm.InitializeForCollectionAsync(1, "Noisy");
+        vm.TagAllMissing();
+        await WaitUntilAsync(() => !vm.IsTaggingActive && vm.Warnings.Count == 81);
+
+        Assert.True(vm.VisibleItems[0].HasUnparseableSummary);
+        Assert.True(vm.VisibleItems[1].HasUnparseableSummary);
+
+        // Dismiss all 80 unparseable warnings on image 1 in one click
+        vm.VisibleItems[0].DismissUnparseableTags();
+
+        Assert.False(vm.VisibleItems[0].HasUnparseableSummary);
+        Assert.Equal(string.Empty, vm.VisibleItems[0].UnparseableSummary);
+        Assert.True(vm.VisibleItems[1].HasUnparseableSummary);
+        Assert.Single(vm.Warnings);
+        Assert.Equal(2, vm.Warnings[0].MediaId);
+        Assert.Equal("keep me", vm.Warnings[0].RawTag);
+    }
+
     private static IClientDatabaseService CreateConfiguredDatabase(List<MediaFileDTO> media,
         Dictionary<long, List<AppliedTagDTO>> tagsByMedia)
     {

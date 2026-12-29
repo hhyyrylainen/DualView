@@ -94,6 +94,7 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
     private readonly IClientDatabaseService? databaseService;
     private readonly Func<MediaViewerViewModel>? viewerFactory;
     private readonly Action<AutoTaggingItemViewModel>? requestAutoTag;
+    private readonly Action<AutoTaggingItemViewModel>? dismissUnparseableTags;
     private readonly Action? onPendingTagsChanged;
     private readonly List<string> unparseableTags = new();
 
@@ -131,7 +132,8 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
 
     public AutoTaggingItemViewModel(MediaFileDTO media, IEnumerable<AppliedTagDTO> existingTags,
         Func<MediaViewerViewModel>? viewerFactory, IClientDatabaseService? databaseService,
-        Action<AutoTaggingItemViewModel>? requestAutoTag, Action? onPendingTagsChanged)
+        Action<AutoTaggingItemViewModel>? requestAutoTag, Action? onPendingTagsChanged,
+        Action<AutoTaggingItemViewModel>? dismissUnparseableTags = null)
     {
         MediaId = media.Id;
         FileName = media.OriginalFileName;
@@ -142,6 +144,7 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
         this.viewerFactory = viewerFactory;
         this.databaseService = databaseService;
         this.requestAutoTag = requestAutoTag;
+        this.dismissUnparseableTags = dismissUnparseableTags;
         this.onPendingTagsChanged = onPendingTagsChanged;
 
         foreach (var tagText in existingTags
@@ -381,6 +384,27 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
 
         RefreshUnparseableSummary();
         return true;
+    }
+
+    public void ClearUnparseableTags()
+    {
+        if (unparseableTags.Count == 0)
+            return;
+
+        unparseableTags.Clear();
+        RefreshUnparseableSummary();
+    }
+
+    public void DismissUnparseableTags()
+    {
+        if (dismissUnparseableTags != null)
+        {
+            dismissUnparseableTags(this);
+        }
+        else
+        {
+            ClearUnparseableTags();
+        }
     }
 
     public async Task LoadSuggestionsAsync(string search)

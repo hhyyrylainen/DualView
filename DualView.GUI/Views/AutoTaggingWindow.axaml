@@ -232,9 +232,20 @@
 
                                         <!-- Per-image warning / error lines -->
                                         <StackPanel Grid.Row="2" Spacing="2" Margin="0,4,0,4">
-                                            <TextBlock Text="{Binding UnparseableSummary}"
-                                                       IsVisible="{Binding HasUnparseableSummary}"
-                                                       Foreground="#9A5B00" FontSize="12" TextWrapping="Wrap" />
+                                            <Grid ColumnDefinitions="*,Auto"
+                                                  IsVisible="{Binding HasUnparseableSummary}">
+                                                <TextBlock Grid.Column="0" Text="{Binding UnparseableSummary}"
+                                                           Foreground="#9A5B00" FontSize="12"
+                                                           TextWrapping="Wrap" MaxLines="4"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           ToolTip.Tip="{Binding UnparseableSummary}"
+                                                           VerticalAlignment="Center" />
+                                                <Button Grid.Column="1" Content="Dismiss All"
+                                                        Command="{Binding DismissUnparseableTags}"
+                                                        Padding="6,2" FontSize="11" Margin="8,0,0,0"
+                                                        VerticalAlignment="Top"
+                                                        ToolTip.Tip="Dismiss all unparseable tag warnings for this image" />
+                                            </Grid>
                                             <TextBlock Text="{Binding ErrorText}"
                                                        IsVisible="{Binding HasError}"
                                                        Foreground="{DynamicResource ErrorBrush}" FontSize="12"

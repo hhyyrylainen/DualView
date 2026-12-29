@@ -729,6 +729,9 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
     public void ClearWarnings()
     {
         Warnings.Clear();
+        foreach (var item in allItems)
+            item.ClearUnparseableTags();
+
         OnPropertyChanged(nameof(HasWarnings));
         OnPropertyChanged(nameof(WarningsButtonText));
     }
@@ -775,7 +778,7 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
     {
         Func<MediaViewerViewModel> viewerFactory = () => CreateMediaViewer(media, collectionBrowse);
         return new AutoTaggingItemViewModel(media, existingTags, viewerFactory, databaseService,
-            RequestSingleItemTag, OnItemPendingTagsChanged);
+            RequestSingleItemTag, OnItemPendingTagsChanged, DismissWarningsForItem);
     }
 
     private MediaViewerViewModel CreateMediaViewer(MediaFileDTO media, ICollectionBrowse? collectionBrowse)
@@ -1125,6 +1128,30 @@ public sealed class AutoTaggingWindowViewModel : ViewModelBase, IDisposable
     private void DismissWarning(AutoTagWarningViewModel warning)
     {
         if (Warnings.Remove(warning))
+        {
+            if (warning.HasRawTag && itemsByMediaId.TryGetValue(warning.MediaId, out var item))
+                item.RemoveUnparseableTag(warning.RawTag);
+
+            OnPropertyChanged(nameof(HasWarnings));
+            OnPropertyChanged(nameof(WarningsButtonText));
+        }
+    }
+
+    private void DismissWarningsForItem(AutoTaggingItemViewModel item)
+    {
+        item.ClearUnparseableTags();
+
+        var removedAny = false;
+        for (var i = Warnings.Count - 1; i >= 0; --i)
+        {
+            if (Warnings[i].MediaId == item.MediaId && Warnings[i].HasRawTag)
+            {
+                Warnings.RemoveAt(i);
+                removedAny = true;
+            }
+        }
+
+        if (removedAny)
         {
             OnPropertyChanged(nameof(HasWarnings));
             OnPropertyChanged(nameof(WarningsButtonText));
