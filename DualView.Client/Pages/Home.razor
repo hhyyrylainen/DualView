@@ -1,7 +1,288 @@
-﻿@page "/"
+@page "/"
+@implements IDisposable
+@inject IClientDatabaseService DatabaseService
+@inject ISignalRService SignalRService
+@inject NavigationManager Navigation
+@inject ILogger<Home> Logger
 
-<PageTitle>Home</PageTitle>
+<PageTitle>DualView - @(collectionName ?? "Collection")</PageTitle>
 
-<h1>Hello, world!</h1>
+<div class="browser">
+    <form class="path-bar" @onsubmit="NavigateToEnteredPath">
+        <label for="path-input">Path:</label>
+        <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@(!CanNavigateUp)"
+                @onclick="NavigateUp">
+            UP
+        </button>
+        <input id="path-input" class="form-control form-control-sm" autocomplete="off" @bind="enteredPath"/>
+    </form>
 
-Welcome to your new app.
+    @if (collectionName != null)
+    {
+        <h1 class="collection-header">Collection: @collectionName</h1>
+    }
+
+    @if (errorMessage != null)
+    {
+        <div class="alert alert-danger m-2" role="alert">
+            @errorMessage
+            <button type="button" class="btn btn-sm btn-outline-danger ms-2" @onclick="LoadItems">Retry</button>
+        </div>
+    }
+
+    <main class="items @(loading ? "items-loading" : null)">
+        @if (items != null)
+        {
+            <MediaGrid Items="items" GetItemUrl="GetItemUrl"/>
+
+            @if (items.Count == 0 && !loading)
+            {
+                <p class="items-message text-secondary">Nothing here</p>
+            }
+        }
+        else if (loading)
+        {
+            <div class="items-message">
+                <LoadingSpinner/>
+            </div>
+        }
+    </main>
+
+    <footer class="bottom-bar">
+        <span>@(connected ? "Connected to backend" : "Disconnected from backend")</span>
+
+        <div class="pagination-controls">
+            <button type="button" class="btn btn-outline-secondary btn-sm" aria-label="Previous page"
+                    disabled="@(CurrentPage <= 1)" @onclick="() => GoToPage(CurrentPage - 1)">
+                &lt;
+            </button>
+            <span>@CurrentPage / @totalPages</span>
+            <button type="button" class="btn btn-outline-secondary btn-sm" aria-label="Next page"
+                    disabled="@(CurrentPage >= totalPages)" @onclick="() => GoToPage(CurrentPage + 1)">
+                &gt;
+            </button>
+        </div>
+    </footer>
+</div>
+
+@code {
+    private const int PageSize = 100;
+    private const string RootPath = "/";
+
+    private List<ConfiguredMediaInfo>? items;
+    private string enteredPath = RootPath;
+    private string? collectionName;
+    private string? errorMessage;
+    private long? currentFolderId;
+    private int totalPages = 1;
+    private bool loading = true;
+    private bool connected;
+    private bool disposed;
+
+    private (string Path, long? CollectionId, int Page)? loadedLocation;
+
+    /// <summary>
+    ///   Incremented on each load to be able to ignore results that arrive after the user has already moved elsewhere
+    /// </summary>
+    private int loadVersion;
+
+    // The current location is fully in the page address, which makes browser history and bookmarks work
+
+    [SupplyParameterFromQuery(Name = "path")]
+    public string? PathParameter { get; set; }
+
+    [SupplyParameterFromQuery(Name = "collection")]
+    public long? CollectionId { get; set; }
+
+    [SupplyParameterFromQuery(Name = "page")]
+    public int? PageParameter { get; set; }
+
+    private string CurrentPath => string.IsNullOrWhiteSpace(PathParameter) ? RootPath : PathParameter;
+    private int CurrentPage => Math.Max(1, PageParameter ?? 1);
+    private bool CanNavigateUp => CollectionId != null || CurrentPath != RootPath;
+
+    public void Dispose()
+    {
+        disposed = true;
+
+        SignalRService.OnConnectionStatusChanged -= OnConnectionStatusChanged;
+        SignalRService.OnMediaFoldersUpdated -= OnMediaFoldersUpdated;
+        SignalRService.OnMediaFolderContentsUpdated -= OnMediaFolderContentsUpdated;
+    }
+
+    protected override void OnInitialized()
+    {
+        // Data is only loaded in the browser as otherwise it would be fetched twice due to prerendering
+        if (!RendererInfo.IsInteractive)
+            return;
+
+        SignalRService.OnConnectionStatusChanged += OnConnectionStatusChanged;
+        SignalRService.OnMediaFoldersUpdated += OnMediaFoldersUpdated;
+        SignalRService.OnMediaFolderContentsUpdated += OnMediaFolderContentsUpdated;
+
+        connected = SignalRService.IsConnected;
+
+        // This is not waited for to not delay showing the items
+        _ = SignalRService.StartConnectionAsync();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!RendererInfo.IsInteractive)
+            return;
+
+        var location = (CurrentPath, CollectionId, CurrentPage);
+
+        if (loadedLocation == location)
+            return;
+
+        loadedLocation = location;
+        enteredPath = CurrentPath;
+        await LoadItems();
+    }
+
+    private static string GetParentPath(string path)
+    {
+        var trimmed = path.TrimEnd('/');
+        var lastSlash = trimmed.LastIndexOf('/');
+        return lastSlash <= 0 ? RootPath : trimmed[..lastSlash];
+    }
+
+    private async Task LoadItems()
+    {
+        var version = ++loadVersion;
+        loading = true;
+        errorMessage = null;
+
+        try
+        {
+            List<ConfiguredMediaInfo> newItems;
+            int totalItems;
+            string? newCollectionName = null;
+            long? newFolderId = null;
+
+            if (CollectionId is { } collectionId)
+            {
+                var collectionTask = DatabaseService.GetCollectionAsync(collectionId);
+                var (contents, total) =
+                    await DatabaseService.GetCollectionContents(collectionId, CurrentPage - 1, PageSize);
+
+                newCollectionName = (await collectionTask)?.Name;
+                newItems = contents.Select(m => new ConfiguredMediaInfo(m)).ToList();
+                totalItems = total;
+            }
+            else
+            {
+                var folder = await DatabaseService.GetMediaFolderFromPathAsync(CurrentPath);
+
+                if (version != loadVersion)
+                    return;
+
+                if (folder == null)
+                {
+                    ShowLoadError($"Folder not found: {CurrentPath}");
+                    return;
+                }
+
+                newFolderId = folder.Id;
+                (newItems, totalItems) = await DatabaseService.GetMediaFolderContents(folder.Id, CurrentPage - 1,
+                    PageSize, FolderSortColumn.Name, SortDirection.Ascending);
+            }
+
+            if (version != loadVersion)
+                return;
+
+            items = newItems;
+            collectionName = newCollectionName;
+            currentFolderId = newFolderId;
+            totalPages = Math.Max(1, (int)Math.Ceiling(totalItems / (double)PageSize));
+            loading = false;
+        }
+        catch (Exception e)
+        {
+            Logger.LogError(e, "Failed to load items");
+
+            if (version == loadVersion)
+                ShowLoadError("Failed to load items from the server");
+        }
+    }
+
+    private void ShowLoadError(string message)
+    {
+        errorMessage = message;
+        items = null;
+        collectionName = null;
+        currentFolderId = null;
+        totalPages = 1;
+        loading = false;
+    }
+
+    private string? GetItemUrl(ConfiguredMediaInfo item)
+    {
+        if (item.IsFolder)
+            return GetLocationUrl(CurrentPath.TrimEnd('/') + "/" + item.Name);
+
+        // TODO: open individual media once there is a media viewer
+        return item.IsCollection ? GetLocationUrl(CurrentPath, item.Id) : null;
+    }
+
+    private string GetLocationUrl(string path, long? collectionId = null, int page = 1)
+    {
+        return Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["path"] = path == RootPath ? null : path,
+            ["collection"] = collectionId,
+            ["page"] = page <= 1 ? null : page,
+        });
+    }
+
+    private void NavigateToEnteredPath()
+    {
+        var path = "/" + enteredPath.Trim().Trim('/');
+        enteredPath = path;
+        Navigation.NavigateTo(GetLocationUrl(path));
+    }
+
+    private void NavigateUp()
+    {
+        Navigation.NavigateTo(GetLocationUrl(CollectionId != null ? CurrentPath : GetParentPath(CurrentPath)));
+    }
+
+    private void GoToPage(int page)
+    {
+        Navigation.NavigateTo(GetLocationUrl(CurrentPath, CollectionId, page));
+    }
+
+    private void OnConnectionStatusChanged(bool isConnected)
+    {
+        _ = InvokeAsync(() =>
+        {
+            connected = isConnected;
+            StateHasChanged();
+        });
+    }
+
+    private void OnMediaFoldersUpdated()
+    {
+        if (CollectionId == null)
+            RefreshInBackground();
+    }
+
+    private void OnMediaFolderContentsUpdated(long folderId)
+    {
+        if (folderId == currentFolderId)
+            RefreshInBackground();
+    }
+
+    private void RefreshInBackground()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            if (disposed)
+                return;
+
+            await LoadItems();
+            StateHasChanged();
+        });
+    }
+}

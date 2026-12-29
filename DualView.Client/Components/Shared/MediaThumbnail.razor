@@ -1,0 +1,57 @@
+@* Shows the thumbnail of a folder item. The actual loading is started by the lazy loading script of MediaGrid once
+   this is about to be scrolled into view, which is why the URL is in data-lazy-src instead of src. *@
+
+@if (Item.IsFolder)
+{
+    <img class="thumbnail" src="images/folder.png" alt=""/>
+}
+else if (failed)
+{
+    <span class="text-secondary">No preview</span>
+}
+else if (showAsVideo)
+{
+    <video class="thumbnail" data-lazy-src="@ThumbnailUrl" autoplay loop muted playsinline
+           @onerror="OnVideoFailed"></video>
+}
+else
+{
+    <img class="thumbnail" data-lazy-src="@ThumbnailUrl" alt="" @onerror="OnImageFailed"/>
+}
+
+@code {
+    private bool showAsVideo;
+    private bool failed;
+
+    [Parameter]
+    [EditorRequired]
+    public required ConfiguredMediaInfo Item { get; set; }
+
+    private string ThumbnailUrl => Item.IsCollection
+        ? $"api/v1/Collection/{Item.Id}/thumbnail"
+        : $"api/v1/MediaContent/{Item.Id}/thumbnail";
+
+    protected override void OnInitialized()
+    {
+        showAsVideo = !Item.MediaType.IsImage();
+    }
+
+    private void OnImageFailed()
+    {
+        // Server uses video files as thumbnails for videos, and for collections it isn't known beforehand which type
+        // the preview is
+        if (Item.IsCollection)
+        {
+            showAsVideo = true;
+        }
+        else
+        {
+            failed = true;
+        }
+    }
+
+    private void OnVideoFailed()
+    {
+        failed = true;
+    }
+}

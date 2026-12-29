@@ -1,0 +1,54 @@
+.browser {
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+}
+
+.path-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem;
+}
+
+.collection-header {
+    font-size: 1.2rem;
+    font-weight: bold;
+    margin: 0;
+    padding: 0 0.5rem 0.5rem;
+    overflow-wrap: anywhere;
+}
+
+.items {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+}
+
+/* The delay avoids flickering when loading is fast */
+.items-loading {
+    opacity: 0.5;
+    transition: opacity 0.1s 0.2s;
+}
+
+.items-message {
+    position: absolute;
+    top: 2rem;
+    width: 100%;
+    text-align: center;
+}
+
+.bottom-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.4rem 0.6rem;
+    background-color: #f0f0f0;
+}
+
+.pagination-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
