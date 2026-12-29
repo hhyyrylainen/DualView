@@ -103,8 +103,14 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <controls:MediaViewer Width="{Binding CustomWidth}" Height="{Binding CustomHeight}"
-                                                          Margin="2" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <controls:MediaViewer Width="{Binding CustomWidth}"
+                                                              Height="{Binding CustomHeight}" Margin="2" />
+                                        <!-- Visual similarity group separator -->
+                                        <Border Width="4" Margin="3,2" CornerRadius="2" Background="#FFFFA726"
+                                                IsVisible="{Binding IsGroupEnd}"
+                                                ToolTip.Tip="{Binding GroupInfo}" />
+                                    </StackPanel>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
