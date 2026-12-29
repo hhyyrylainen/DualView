@@ -986,7 +986,10 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
 
     private void GetBrushes()
     {
-        if (Application.Current!.TryGetResource("ImageBackground", null, out var raw) && raw is IBrush brush)
+        if (Application.Current == null)
+            return;
+
+        if (Application.Current.TryGetResource("ImageBackground", null, out var raw) && raw is IBrush brush)
         {
             normalBackground = brush;
         }

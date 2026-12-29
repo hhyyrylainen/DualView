@@ -51,6 +51,7 @@
                 <MenuItem Header="Reorder Collection" Command="{Binding OpenReorderWindow}" />
                 <MenuItem Header="Split Collection" Command="{Binding OpenSplitWindow}" />
                 <MenuItem Header="Edit Tags" Command="{Binding ShowTagEditor}" />
+                <MenuItem Header="Automatic Tagging..." Command="{Binding OpenAutoTagging}" />
                 <MenuItem Header="Get Info" Command="{Binding ShowCollectionInfo}" />
                 <Separator />
 

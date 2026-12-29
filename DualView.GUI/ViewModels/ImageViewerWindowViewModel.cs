@@ -102,8 +102,10 @@ public class ImageViewerWindowViewModel : ViewModelBase, IDisposable
         set
         {
             SetProperty(ref field, value);
-            CanRedetectType = value && Media.MediaToShow is ServerMediaSource serverMediaSource &&
-                              serverMediaSource.Info.MediaType.IsImage();
+            var isServerImage = value && Media.MediaToShow is ServerMediaSource serverMediaSource &&
+                                serverMediaSource.Info.MediaType.IsImage();
+            CanRedetectType = isServerImage;
+            CanAutoTag = isServerImage;
 
             if (editMediaMenuItem != null)
                 editMediaMenuItem.IsEnabled = value;
@@ -117,6 +119,12 @@ public class ImageViewerWindowViewModel : ViewModelBase, IDisposable
     }
 
     public bool CanRedetectType
+    {
+        get;
+        private set => SetProperty(ref field, value);
+    }
+
+    public bool CanAutoTag
     {
         get;
         private set => SetProperty(ref field, value);
@@ -321,6 +329,19 @@ public class ImageViewerWindowViewModel : ViewModelBase, IDisposable
         var mediaId = currentMediaFileId;
         windowService.ShowWindow<TagEditorWindowViewModel>(tagEditor =>
             tagEditor.InitializeMedia(mediaId, RefreshMediaTags));
+    }
+
+    public void ShowAutoTagging()
+    {
+        if (windowService == null || !CanAutoTag || currentMediaFileId == 0)
+        {
+            windowService?.ShowNoticeWindow("Automatic tagging is only available for server images.");
+            return;
+        }
+
+        var mediaId = currentMediaFileId;
+        windowService.ShowWindow<AutoTaggingWindowViewModel>(autoTag =>
+            _ = autoTag.InitializeForMediaAsync(mediaId, RefreshMediaTags));
     }
 
     public void ShowImageInfo()

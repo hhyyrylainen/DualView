@@ -402,6 +402,17 @@ public sealed class MediaCollectionWindowViewModel : ViewModelBase, IDisposable
             tagEditor.InitializeCollection(id, () => _ = LoadCollectionTagsAsync(id)));
     }
 
+    public void OpenAutoTagging()
+    {
+        if (windowService == null || collectionId == null)
+            return;
+
+        var id = collectionId.Value;
+        var name = Collection?.Name;
+        windowService.ShowWindow<AutoTaggingWindowViewModel>(autoTag =>
+            _ = autoTag.InitializeForCollectionAsync(id, name));
+    }
+
     public void SetPairedImageMode(bool enabled)
     {
         _ = SavePairedImageMode(enabled);

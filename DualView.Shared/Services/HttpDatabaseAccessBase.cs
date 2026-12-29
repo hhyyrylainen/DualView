@@ -841,6 +841,13 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
                new List<AppliedTagDTO>();
     }
 
+    public async Task<Dictionary<long, List<AppliedTagDTO>>> GetCollectionMediaAppliedTagsAsync(long collectionId)
+    {
+        return await HttpClient.GetFromJsonAsync<Dictionary<long, List<AppliedTagDTO>>>(
+                   $"api/v1/collection/{collectionId}/mediaAppliedTags") ??
+               new Dictionary<long, List<AppliedTagDTO>>();
+    }
+
     public async Task<List<AppliedTagDTO>> GetUploadSectionAppliedTagsAsync(long sectionId)
     {
         return await HttpClient.GetFromJsonAsync<List<AppliedTagDTO>>($"api/v1/uploadSection/{sectionId}/appliedTag") ??

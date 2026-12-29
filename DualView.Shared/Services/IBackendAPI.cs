@@ -1,6 +1,8 @@
 using DualView.Shared.Models;
 using DualView.Shared.Models.DTO;
 using DualView.Shared.Models.Enums;
+using DualView.Shared.Requests;
+using DualView.Shared.Responses;
 
 namespace DualView.Shared.Services;
 
@@ -69,4 +71,10 @@ public interface IBackendAPI
     public Task<long> StartDeleteThumbnails();
     public Task<long> StartPurgeIncorrectlyDeleted();
     public Task<long> StartFixOrphanedResources();
+
+    // Automatic Tagging
+    public Task<AutoTagJobSubmissionResponse> SubmitAutoTagJobAsync(AutoTagSubmitRequest request,
+        CancellationToken cancellationToken = default);
+    public Task<AutoTagJobStatusResponse> GetAutoTagJobStatusAsync(string jobId,
+        CancellationToken cancellationToken = default);
 }

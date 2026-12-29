@@ -122,6 +122,7 @@ builder.Services.AddControllers();
 
 builder.Services.AddHttpClient();
 builder.Services.AddScoped<ILegacyDatabaseImporter, LegacyDatabaseImporter>();
+builder.Services.AddScoped<IAutoTaggingService, AutoTaggingService>();
 
 builder.Services.AddSignalR();
 builder.Services.AddSingleton(TimeProvider.System);

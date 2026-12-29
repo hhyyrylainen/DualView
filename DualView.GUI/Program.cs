@@ -238,6 +238,7 @@ sealed class Program
         services.AddTransient<EditMediaFoldersWindowViewModel>();
         services.AddTransient<TagManagerWindowViewModel>();
         services.AddTransient<TagEditorWindowViewModel>();
+        services.AddTransient<AutoTaggingWindowViewModel>();
         services.AddTransient<MaintenanceToolsWindowViewModel>();
         services.AddTransient<RenameWindowViewModel>();
         services.AddTransient<ReorderWindowViewModel>();

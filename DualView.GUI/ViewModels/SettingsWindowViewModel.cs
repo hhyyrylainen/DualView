@@ -133,6 +133,21 @@ public class SettingsWindowViewModel : ViewModelBase, IDisposable
         }
     }
 
+    public string AIRunManagerImageTaggingPrompt
+    {
+        get => generalSettings?.AIRunManagerImageTaggingPrompt ??
+               DualViewSettings.DefaultAIRunManagerImageTaggingPrompt;
+        set
+        {
+            if (generalSettings == null || generalSettings.AIRunManagerImageTaggingPrompt == value)
+                return;
+
+            generalSettings.AIRunManagerImageTaggingPrompt = value;
+            UnsavedMainSettings = true;
+            OnPropertyChanged();
+        }
+    }
+
     public string BrowserPluginAccessKey => generalSettings?.BrowserPluginAccessKey ?? string.Empty;
 
     public bool ShowRunManagerKey
@@ -235,6 +250,11 @@ public class SettingsWindowViewModel : ViewModelBase, IDisposable
         SidePanelOpen = false;
     }
 
+    public void ResetAIRunManagerImageTaggingPrompt()
+    {
+        AIRunManagerImageTaggingPrompt = DualViewSettings.DefaultAIRunManagerImageTaggingPrompt;
+    }
+
     public void RegenerateBrowserPluginAccessKey()
     {
         Task.Run(RegenerateBrowserPluginAccessKeyAsync);
@@ -330,6 +350,7 @@ public class SettingsWindowViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(LocalMediaStorageLocation));
         OnPropertyChanged(nameof(AIRunManagerAccessKey));
         OnPropertyChanged(nameof(AIRunManagerUrl));
+        OnPropertyChanged(nameof(AIRunManagerImageTaggingPrompt));
         OnPropertyChanged(nameof(BrowserPluginAccessKey));
         OnPropertyChanged(nameof(AudioBufferingMs));
         OnPropertyChanged(nameof(AudioBufferingMsText));

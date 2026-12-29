@@ -2850,6 +2850,44 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
             .ToListAsync();
     }
 
+    public async Task<Dictionary<long, List<AppliedTagDTO>>> GetCollectionMediaAppliedTagsAsync(long collectionId)
+    {
+        var mediaIds = await dbContext.Collections
+            .Where(c => c.Id == collectionId)
+            .SelectMany(c => c.Items)
+            .Select(i => i.MediaFileId)
+            .ToListAsync();
+
+        var result = mediaIds.ToDictionary(id => id, _ => new List<AppliedTagDTO>());
+        if (mediaIds.Count == 0)
+            return result;
+
+        var appliedTags = await dbContext.AppliedTags
+            .Include(t => t.Tag)
+            .Include(t => t.Modifiers)
+            .Include(t => t.CombinedWith)
+            .ThenInclude(t => t!.Tag)
+            .Include(t => t.CombinedWith)
+            .ThenInclude(t => t!.Modifiers)
+            .Include(t => t.MediaFiles.Where(m => m.InCollections.Any(ci => ci.CollectionId == collectionId)))
+            .Where(t => t.MediaFiles.Any(m => m.InCollections.Any(ci => ci.CollectionId == collectionId)))
+            .AsSplitQuery()
+            .ToListAsync();
+
+        var dtoById = appliedTags.ToDictionary(t => t.Id, t => t.GetDTO());
+        foreach (var appliedTag in appliedTags)
+        {
+            var dto = dtoById[appliedTag.Id];
+            foreach (var media in appliedTag.MediaFiles)
+            {
+                if (result.TryGetValue(media.Id, out var list))
+                    list.Add(dto);
+            }
+        }
+
+        return result;
+    }
+
     public async Task<List<AppliedTag>> GetUploadSectionAppliedTagsAsync(long sectionId)
     {
         return await dbContext.AppliedTags
@@ -3423,6 +3461,12 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
     async Task<List<AppliedTagDTO>> IClientDatabaseService.GetMediaAppliedTagsAsync(long mediaId)
     {
         return (await GetMediaAppliedTagsAsync(mediaId)).Select(t => t.GetDTO()).ToList();
+    }
+
+    Task<Dictionary<long, List<AppliedTagDTO>>> IClientDatabaseService.GetCollectionMediaAppliedTagsAsync(
+        long collectionId)
+    {
+        return GetCollectionMediaAppliedTagsAsync(collectionId);
     }
 
     async Task IClientDatabaseService.AddParsedAppliedTagsToMediaAsync(List<long> mediaIds,

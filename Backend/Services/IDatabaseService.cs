@@ -143,6 +143,7 @@ public interface IDatabaseService : IDatabaseCommonService, IDisposable
 
     // Applied Tags
     public Task<List<AppliedTag>> GetMediaAppliedTagsAsync(long mediaId);
+    public Task<Dictionary<long, List<AppliedTagDTO>>> GetCollectionMediaAppliedTagsAsync(long collectionId);
     public Task AddParsedAppliedTagsToMediaAsync(List<long> mediaIds, List<AppliedTagDTO> appliedTags);
     public Task<List<AppliedTag>> GetCollectionAppliedTagsAsync(long collectionId);
     public Task<List<AppliedTag>> GetUploadSectionAppliedTagsAsync(long sectionId);

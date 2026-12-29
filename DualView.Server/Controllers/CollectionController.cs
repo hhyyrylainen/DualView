@@ -307,4 +307,10 @@ public class CollectionController : Controller
     {
         return (await databaseService.GetCollectionAppliedTagsAsync(id)).ConvertToDTO<AppliedTag, AppliedTagDTO>();
     }
+
+    [HttpGet("{id:long}/mediaAppliedTags")]
+    public async Task<ActionResult<Dictionary<long, List<AppliedTagDTO>>>> GetMediaAppliedTags([Required] long id)
+    {
+        return await databaseService.GetCollectionMediaAppliedTagsAsync(id);
+    }
 }

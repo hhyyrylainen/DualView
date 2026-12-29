@@ -1,8 +1,8 @@
-using System.Net.Http.Json;
 using DualView.Shared.Models;
 using DualView.Shared.Models.DTO;
 using DualView.Shared.Models.Enums;
 using DualView.Shared.Requests;
+using DualView.Shared.Responses;
 using DualView.Shared.Utils;
 
 namespace DualView.Shared.Services;
@@ -223,6 +223,25 @@ public class HttpBackendAPI : IBackendAPI
         var response = await HttpClient.PostAsync("api/v1/maintenance/fixOrphaned", null);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<long>();
+    }
+
+    public async Task<AutoTagJobSubmissionResponse> SubmitAutoTagJobAsync(AutoTagSubmitRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await HttpClient.PostAsJsonAsync("api/v1/AutoTagging/submit", request, cancellationToken);
+        await HttpResponseUtils.EnsureSuccessStatusCodeWithDescriptionAsync(response);
+        return await response.Content.ReadFromJsonAsync<AutoTagJobSubmissionResponse>(cancellationToken) ??
+               throw new InvalidOperationException("Failed to deserialize automatic tagging submission response");
+    }
+
+    public async Task<AutoTagJobStatusResponse> GetAutoTagJobStatusAsync(string jobId,
+        CancellationToken cancellationToken = default)
+    {
+        using var response =
+            await HttpClient.GetAsync($"api/v1/AutoTagging/jobs/{Uri.EscapeDataString(jobId)}", cancellationToken);
+        await HttpResponseUtils.EnsureSuccessStatusCodeWithDescriptionAsync(response);
+        return await response.Content.ReadFromJsonAsync<AutoTagJobStatusResponse>(cancellationToken) ??
+               throw new InvalidOperationException("Failed to deserialize automatic tagging status response");
     }
 
     /*public async Task<long> StartLocalModelImport(RemoteModelType type, string targetFolder, string fileName,

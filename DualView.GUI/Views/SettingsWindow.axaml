@@ -80,7 +80,7 @@
                 </ScrollViewer>
                 <ScrollViewer IsVisible="{Binding TabIsMisc}" Grid.Row="1">
                     <Grid Margin="0 0 4 0" ColumnDefinitions="Auto, *, Auto"
-                          RowDefinitions="Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto">
+                          RowDefinitions="Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto, Auto">
                         <TextBlock Text="Miscellaneous" Grid.ColumnSpan="3"
                                    FontSize="20"
                                    HorizontalAlignment="Center" />
@@ -90,9 +90,9 @@
                         <Label Grid.Column="0" Grid.Row="2" VerticalAlignment="Center">AIRunManager URL:</Label>
                         <TextBox Grid.Column="1" Grid.Row="2" Grid.ColumnSpan="2"
                                  Text="{Binding AIRunManagerUrl}"
-                                 PlaceholderText="AIRunManager URL" />
+                                 PlaceholderText="AIRunManager URL (e.g. http://localhost:5000)" />
 
-                        <Label Grid.Column="0" Grid.Row="3" VerticalAlignment="Center">AIRunManager Access Key:</Label>
+                        <Label Grid.Column="0" Grid.Row="3" VerticalAlignment="Center">AIRunManager API Key:</Label>
                         <TextBox Grid.Column="1" Grid.Row="3" Grid.ColumnSpan="2"
                                  Text="{Binding AIRunManagerAccessKey}"
                                  PlaceholderText="Enter AIRunManager API key" PasswordChar="*"
@@ -102,17 +102,31 @@
                             Show Key
                         </CheckBox>
 
-                        <Label Grid.Column="0" Grid.Row="5" VerticalAlignment="Center">Browser plugin access key:</Label>
-                        <TextBox Grid.Column="1" Grid.Row="5" Grid.ColumnSpan="2"
+                        <Label Grid.Column="0" Grid.Row="5" VerticalAlignment="Top" Margin="0 4 0 0">
+                            Image tagging prompt:
+                        </Label>
+                        <TextBox Grid.Column="1" Grid.Row="5" Grid.ColumnSpan="2" Margin="0 4 0 2"
+                                 Text="{Binding AIRunManagerImageTaggingPrompt}"
+                                 AcceptsReturn="True" TextWrapping="Wrap"
+                                 MinHeight="80" MaxHeight="200"
+                                 PlaceholderText="Default prompt for automatic image tagging" />
+
+                        <Button Grid.Column="1" Grid.Row="6" Margin="0 0 0 12"
+                                Command="{Binding ResetAIRunManagerImageTaggingPrompt}">
+                            Reset prompt to default
+                        </Button>
+
+                        <Label Grid.Column="0" Grid.Row="7" VerticalAlignment="Center">Browser plugin access key:</Label>
+                        <TextBox Grid.Column="1" Grid.Row="7" Grid.ColumnSpan="2"
                                  Text="{Binding BrowserPluginAccessKey}" IsReadOnly="True"
                                  PasswordChar="*" RevealPassword="{Binding ShowBrowserPluginKey}" />
-                        <Button Grid.Column="1" Grid.Row="6" Command="{Binding RegenerateBrowserPluginAccessKey}">
+                        <Button Grid.Column="1" Grid.Row="8" Command="{Binding RegenerateBrowserPluginAccessKey}">
                             Regenerate key
                         </Button>
-                        <Button Grid.Column="2" Grid.Row="6" Command="{Binding CopyBrowserPluginAccessKey}">
+                        <Button Grid.Column="2" Grid.Row="8" Command="{Binding CopyBrowserPluginAccessKey}">
                             Copy key
                         </Button>
-                        <CheckBox Grid.Column="1" Grid.Row="7" IsChecked="{Binding ShowBrowserPluginKey}">
+                        <CheckBox Grid.Column="1" Grid.Row="9" IsChecked="{Binding ShowBrowserPluginKey}">
                             Show Key
                         </CheckBox>
 
