@@ -1,0 +1,285 @@
+@* Edits the crop of media that is on the server. To show other media, create a new instance with a key. *@
+@inherits LiveComponentBase
+
+<PageTitle>DualView - Media Editor</PageTitle>
+
+<NavigationLock ConfirmExternalNavigation="HasChanges" OnBeforeInternalNavigation="ConfirmLeavingAsync"/>
+
+@if (media is { IsDeleted: false })
+{
+    <div class="editor">
+        <h1 class="editor-title">@media.Name</h1>
+
+        <div class="editor-preview">
+            <EditPreview Media="media" Crop="crop" PickingCrop="mouseCropMode" OnCropPicked="OnCropPicked"
+                         OnLoaded="OnPreviewLoaded"/>
+        </div>
+
+        <div class="editor-controls">
+            <h2 class="controls-title">Cropping</h2>
+
+            @if (IsImage)
+            {
+                <div class="crop-fields">
+                    <CropField Label="Left" Max="MaxHorizontal" Value="crop.Left"
+                               ValueChanged="v => SetCrop(crop with { Left = v })"/>
+                    <CropField Label="Right" Max="MaxHorizontal" Value="crop.Right"
+                               ValueChanged="v => SetCrop(crop with { Right = v })"/>
+                    <CropField Label="Top" Max="MaxVertical" Value="crop.Top"
+                               ValueChanged="v => SetCrop(crop with { Top = v })"/>
+                    <CropField Label="Bottom" Max="MaxVertical" Value="crop.Bottom"
+                               ValueChanged="v => SetCrop(crop with { Bottom = v })"/>
+                </div>
+
+                <button type="button" class="btn btn-outline-primary @(mouseCropMode ? "active" : null)"
+                        aria-pressed="@(mouseCropMode ? "true" : "false")" @onclick="ToggleMouseCropMode">
+                    Mouse Crop Mode
+                </button>
+            }
+            else
+            {
+                <p class="text-secondary">Cropping videos is not supported yet</p>
+            }
+
+            <h2 class="controls-title">Calculated Stats</h2>
+            <p class="stats">
+                @Stats
+                @if (preview is { } shown && shown.Crop != default)
+                {
+                    <br/>
+                    @($"After cropping: {shown.Width}x{shown.Height}")
+                }
+            </p>
+        </div>
+
+        <div class="bottom-bar">
+            @if (changedElsewhere)
+            {
+                <span class="text-warning-emphasis" role="status">
+                    The crop was changed elsewhere. Saving will replace it.
+                </span>
+            }
+
+            <button type="button" class="btn btn-outline-secondary" disabled="@(!HasChanges || saving)"
+                    @onclick="Revert">
+                Revert Changes
+            </button>
+            <button type="button" class="btn btn-primary" disabled="@(!HasChanges || saving)" @onclick="Save">
+                Save
+            </button>
+        </div>
+    </div>
+}
+else
+{
+    <div class="container py-4">
+        @if (media != null)
+        {
+            <h1 class="h3">Cannot edit a deleted media</h1>
+            <p>Restore "@media.Name" first to edit it.</p>
+        }
+        else if (notFound)
+        {
+            <h1 class="h3">Media not found</h1>
+            <p>The media doesn't exist, or it has been permanently deleted.</p>
+        }
+        else if (loadFailed)
+        {
+            <p>Failed to fetch media data</p>
+            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="Load">Retry</button>
+        }
+        else
+        {
+            <LoadingSpinner/>
+        }
+    </div>
+}
+
+@code {
+    private ConfiguredMediaDTO? media;
+    private CropValues crop;
+
+    /// <summary>
+    ///   The current crop on the server
+    /// </summary>
+    private CropValues savedCrop;
+
+    private CropValues? cropBeingSaved;
+
+    /// <summary>
+    ///   Size of the image without a crop. The crop is always relative to this.
+    /// </summary>
+    private (int Width, int Height) originalSize;
+
+    private LoadedPreview? preview;
+    private bool mouseCropMode;
+    private bool changedElsewhere;
+    private bool saving;
+    private bool notFound;
+    private bool loadFailed;
+    private int loadVersion;
+
+    [Parameter]
+    public long MediaId { get; set; }
+
+    private bool IsImage => media?.MediaType.IsImage() == true;
+    private bool HasChanges => media is { IsDeleted: false } && crop != savedCrop;
+    private int MaxHorizontal => Math.Max(originalSize.Width - 1, 0);
+    private int MaxVertical => Math.Max(originalSize.Height - 1, 0);
+
+    private string Stats
+    {
+        get
+        {
+            var size = $"{originalSize.Width}x{originalSize.Height}";
+            return media?.FrameCount > 1 ? $"{size} {media.FrameCount} frames @ {media.FramesPerSecond} FPS" : size;
+        }
+    }
+
+    protected override void Subscribe()
+    {
+        SignalR.OnMediaUpdated += OnMediaUpdated;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnMediaUpdated -= OnMediaUpdated;
+    }
+
+    protected override Task OnInitializedAsync()
+    {
+        return Load();
+    }
+
+    protected override Task RefreshAsync()
+    {
+        return Load();
+    }
+
+    private async Task Load()
+    {
+        var version = ++loadVersion;
+        var success = await TryAsync("Failed to fetch media data", async () =>
+        {
+            var latest = await Requests.GetOrNullAsync(() => Database.GetConfiguredMediaAsync(MediaId, false));
+
+            if (version == loadVersion && !Disposed)
+                ShowLatest(latest);
+        });
+
+        if (version == loadVersion)
+            loadFailed = !success;
+    }
+
+    private void ShowLatest(ConfiguredMediaDTO? latest)
+    {
+        // Selecting the crop with the mouse must not be interrupted either
+        var isEditing = HasChanges || mouseCropMode;
+
+        if (media == null && latest != null)
+            originalSize = (latest.Width, latest.Height);
+
+        media = latest;
+        notFound = latest == null;
+
+        if (latest == null || latest.GetCrop() == savedCrop)
+            return;
+
+        savedCrop = latest.GetCrop();
+
+        if (!isEditing)
+        {
+            SetCrop(savedCrop);
+        }
+        else
+        {
+            // The update caused by saving may arrive before the response to it
+            changedElsewhere = HasChanges && savedCrop != cropBeingSaved;
+        }
+    }
+
+    private void SetCrop(CropValues newCrop)
+    {
+        // The corners can only be selected from the full image
+        if (newCrop != default)
+            mouseCropMode = false;
+
+        crop = newCrop;
+
+        if (!HasChanges)
+            changedElsewhere = false;
+    }
+
+    private void ToggleMouseCropMode()
+    {
+        mouseCropMode = !mouseCropMode;
+
+        // Show the full image
+        if (mouseCropMode)
+            SetCrop(default);
+    }
+
+    private void OnCropPicked(CropValues picked)
+    {
+        mouseCropMode = false;
+
+        // Clicking the same row or column twice would otherwise result in an empty image
+        SetCrop(new CropValues(Math.Min(picked.Left, MaxHorizontal), Math.Min(picked.Top, MaxVertical),
+            Math.Min(picked.Right, MaxHorizontal), Math.Min(picked.Bottom, MaxVertical)));
+    }
+
+    private void OnPreviewLoaded(LoadedPreview? loaded)
+    {
+        preview = loaded;
+
+        // The size on the server is wrong for photos that are rotated with metadata
+        if (IsImage && loaded is { } image && image.Crop == default)
+            originalSize = (image.Width, image.Height);
+    }
+
+    private async Task Save()
+    {
+        if (media == null || !HasChanges || saving)
+            return;
+
+        var newCrop = crop;
+        saving = true;
+        cropBeingSaved = newCrop;
+
+        var saved = await TryAsync("Failed to save media changes", async () =>
+        {
+            await Database.SaveConfiguredMediaAsync(media.WithCrop(newCrop));
+            savedCrop = newCrop;
+            changedElsewhere = false;
+        });
+
+        saving = false;
+        cropBeingSaved = null;
+
+        // Something that was already being loaded may be from before saving
+        if (saved)
+            await Load();
+    }
+
+    private Task Revert()
+    {
+        mouseCropMode = false;
+        SetCrop(savedCrop);
+        return Load();
+    }
+
+    private async Task ConfirmLeavingAsync(LocationChangingContext context)
+    {
+        if (HasChanges && await Dialogs.ShowConfirmation("Discard unsaved changes?",
+            "The changes to this media have not been saved. Discard them?", true) != true)
+        {
+            context.PreventNavigation();
+        }
+    }
+
+    private void OnMediaUpdated(long id)
+    {
+        if (id == MediaId)
+            RunInBackground("Failed to refresh", Load);
+    }
+}

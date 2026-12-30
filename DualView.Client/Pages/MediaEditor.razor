@@ -1,12 +1,8 @@
 @page "/edit/{MediaId:long}"
-@inherits LiveComponentBase
+@using DualView.Client.Components.Editing
 
-<PageTitle>DualView - Media Editor</PageTitle>
-
-<div class="container-fluid py-3">
-    <h1 class="h4">Media Editor</h1>
-    <p class="text-secondary">This page is not implemented yet.</p>
-</div>
+@* The key makes sure that nothing is left from the previous media when the address changes *@
+<CropEditor @key="MediaId" MediaId="MediaId"/>
 
 @code {
     [Parameter]

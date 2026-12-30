@@ -1,0 +1,214 @@
+@* Shows how an image would look like with a crop. Can also be used for selecting the crop from the image. *@
+@inherits LiveComponentBase
+@implements IAsyncDisposable
+@using System.Net.Http.Json
+@inject HttpClient Http
+@inject ScriptLoader Scripts
+
+<div class="edit-preview">
+    <MediaView Url="@contentUrl" ViewKey="edit" Type="Media.MediaType" Name="@Media.OriginalFileName"
+               OnLoaded="OnContentLoaded" ShowCrosshair="CanPick"
+               OnImageClicked="@(CanPick ? EventCallback.Factory.Create<(int X, int Y)>(this, OnClicked) : default)">
+        <Overlay>
+            @if (CanPick && firstCorner is { } corner)
+            {
+                <CropSelectionBox X="corner.X" Y="corner.Y"/>
+            }
+        </Overlay>
+    </MediaView>
+
+    @if (failed)
+    {
+        <div class="preview-status">
+            The preview is out of date
+            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="StartLoading">Retry</button>
+        </div>
+    }
+    else if (PickingCrop)
+    {
+        <div class="preview-status" role="status">
+            @(!CanPick ? "Loading..." : firstCorner == null ? "Click the first corner" : "Click the opposite corner")
+        </div>
+    }
+</div>
+
+@code {
+    private const int MinRequestIntervalMilliseconds = 500;
+
+    private ScriptModule? module;
+    private CancellationTokenSource? loadCancellation;
+    private DateTime lastRequestTime = DateTime.MinValue;
+
+    private CropValues? requestedCrop;
+    private CropValues contentCrop;
+    private LoadedPreview? loadedPreview;
+    private string? contentUrl;
+    private string? objectUrl;
+    private bool failed;
+
+    private (int X, int Y)? firstCorner;
+
+    [Parameter]
+    [EditorRequired]
+    public required MediaFileDTO Media { get; set; }
+
+    [Parameter]
+    public CropValues Crop { get; set; }
+
+    /// <summary>
+    ///   When true the user can select the crop by clicking two corners. This requires that there is no crop, as the
+    ///   crop is relative to the whole image.
+    /// </summary>
+    [Parameter]
+    public bool PickingCrop { get; set; }
+
+    [Parameter]
+    public EventCallback<CropValues> OnCropPicked { get; set; }
+
+    /// <summary>
+    ///   Called when a new preview is visible, or with null if the browser can't show it
+    /// </summary>
+    [Parameter]
+    public EventCallback<LoadedPreview?> OnLoaded { get; set; }
+
+    /// <summary>
+    ///   The old preview is visible until the one without a crop has been loaded, and clicks on that would be in the
+    ///   wrong place
+    /// </summary>
+    private bool CanPick => PickingCrop && Crop == default && loadedPreview is { } loaded && loaded.Crop == default;
+
+    public async ValueTask DisposeAsync()
+    {
+        Dispose();
+
+        if (module == null)
+            return;
+
+        if (objectUrl != null)
+            await module.InvokeVoidAsync("revokeObjectUrl", objectUrl);
+
+        await module.DisposeAsync();
+    }
+
+    protected override void OnDispose()
+    {
+        CancelLoading();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (!PickingCrop)
+            firstCorner = null;
+
+        // The server can't process videos
+        if (!Media.MediaType.IsImage())
+        {
+            contentUrl = MediaItem.From(Media).ContentUrl;
+            return;
+        }
+
+        if (requestedCrop != Crop)
+            StartLoading();
+    }
+
+    protected override Task RefreshAsync()
+    {
+        if (failed)
+            StartLoading();
+
+        return Task.CompletedTask;
+    }
+
+    private void StartLoading()
+    {
+        CancelLoading();
+        loadCancellation = new CancellationTokenSource();
+        requestedCrop = Crop;
+        failed = false;
+
+        var crop = Crop;
+        var cancellation = loadCancellation.Token;
+        RunInBackground("Failed to load media preview with changes", () => LoadAsync(crop, cancellation));
+    }
+
+    private void CancelLoading()
+    {
+        loadCancellation?.Cancel();
+        loadCancellation?.Dispose();
+        loadCancellation = null;
+    }
+
+    private async Task LoadAsync(CropValues crop, CancellationToken cancellation)
+    {
+        try
+        {
+            // Processing is heavy for the server, so only the latest change is requested after each interval
+            var delay = lastRequestTime.AddMilliseconds(MinRequestIntervalMilliseconds) - DateTime.UtcNow;
+            if (delay > TimeSpan.Zero)
+                await Task.Delay(delay, cancellation);
+
+            lastRequestTime = DateTime.UtcNow;
+
+            using var response = await Http.PostAsJsonAsync<MediaFileDTO>($"api/v1/Media/{Media.Id}/previewChanges",
+                Media.WithCrop(crop), cancellation);
+            await HttpResponseUtils.EnsureSuccessStatusCodeWithDescriptionAsync(response);
+            var content = await response.Content.ReadAsByteArrayAsync(cancellation);
+
+            await ShowAsync(content, response.Content.Headers.ContentType?.MediaType, crop, cancellation);
+        }
+        catch (Exception) when (cancellation.IsCancellationRequested)
+        {
+            // There is already a newer change, or the page was left
+        }
+        catch (Exception)
+        {
+            failed = true;
+            throw;
+        }
+    }
+
+    private async Task ShowAsync(byte[] content, string? contentType, CropValues crop, CancellationToken cancellation)
+    {
+        module ??= Scripts.Get("./Components/Editing/EditPreview.razor.js");
+        var newUrl = await module.InvokeAsync<string>("createObjectUrl", content, contentType) ??
+            throw new Exception("The browser couldn't open the preview");
+
+        if (cancellation.IsCancellationRequested)
+        {
+            await module.InvokeVoidAsync("revokeObjectUrl", newUrl);
+            return;
+        }
+
+        var oldUrl = objectUrl;
+        objectUrl = newUrl;
+        contentUrl = newUrl;
+        contentCrop = crop;
+        StateHasChanged();
+
+        // The old image stays visible until the new one is ready even without its address
+        if (oldUrl != null)
+            await module.InvokeVoidAsync("revokeObjectUrl", oldUrl);
+    }
+
+    private async Task OnContentLoaded((int Width, int Height)? size)
+    {
+        loadedPreview = size is { } loaded ? new LoadedPreview(contentCrop, loaded.Width, loaded.Height) : null;
+        await OnLoaded.InvokeAsync(loadedPreview);
+    }
+
+    private async Task OnClicked((int X, int Y) point)
+    {
+        if (!CanPick || loadedPreview is not { } image)
+            return;
+
+        if (firstCorner is not { } start)
+        {
+            firstCorner = point;
+            return;
+        }
+
+        firstCorner = null;
+        await OnCropPicked.InvokeAsync(CropUtils.FromCorners(start.X, start.Y, point.X, point.Y, image.Width,
+            image.Height));
+    }
+}
