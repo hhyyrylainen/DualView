@@ -105,7 +105,7 @@
 
     protected override async Task RefreshAsync()
     {
-        // The scroll position of a grid is only kept if it isn't changed while another tab is shown
+        // Everything that changed is loaded at once when this is shown again
         if (!Active)
         {
             outdated = true;

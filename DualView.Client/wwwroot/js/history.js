@@ -1,5 +1,9 @@
-export function goBack() {
-    history.back();
+/**
+ * Goes back if the address still has the given end
+ */
+export function goBackFrom(end) {
+    if (location.hash === end)
+        history.back();
 }
 
 /**

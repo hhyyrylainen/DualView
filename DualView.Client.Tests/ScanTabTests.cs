@@ -201,6 +201,7 @@ public class ScanTabTests : WebTestBase
         await Page.Keyboard.PressAsync("Escape");
         await Expect(Page.Locator("dialog[open]")).ToHaveCountAsync(0);
         await Expect(GetButton(panel, "Accept (2)")).ToBeVisibleAsync();
+        await Expect(Page).Not.ToHaveURLAsync(new Regex("#viewer"));
     }
 
     [Test]

@@ -48,7 +48,7 @@
     </div>
 
     <div class="scan-media">
-        <MediaGrid Items="shownItems" Selection="selection" RangeMode="RangeSelectionMode.Bidirectional" OnOpen="Open"
+        <MediaGrid Items="items" Selection="selection" RangeMode="RangeSelectionMode.Bidirectional" OnOpen="Open"
                    ItemWidth="110" ItemHeight="145" Label="@($"Images of {status.Name}")"/>
     </div>
 
@@ -75,12 +75,6 @@
 
     private ScannedCollectionStatusDTO status = new();
     private IReadOnlyList<MediaItem> items = [];
-
-    /// <summary>
-    ///   Items in the grid. Not updated while the tab is hidden, as the grid would then lose its scroll position due to
-    ///   the address of the page being different.
-    /// </summary>
-    private IReadOnlyList<MediaItem> shownItems = [];
 
     private string targetName = string.Empty;
     private bool targetNameEdited;
@@ -162,7 +156,6 @@
 
         if (Active)
         {
-            shownItems = items;
             StartPolling();
         }
         else
@@ -264,9 +257,6 @@
         // Keeping the same list avoids unnecessary work in the grid
         if (!items.SequenceEqual(newItems))
             items = newItems;
-
-        if (Active)
-            shownItems = items;
 
         ReplaceSelection(newSelection);
     }

@@ -81,9 +81,9 @@ public sealed class ViewerService : IDisposable
     {
         await viewer.Result;
 
-        // If this was closed by going back, then the address has already changed
-        if (AddressHasViewer)
-            await historyScript.InvokeVoidAsync("goBack");
+        // Blazor doesn't update the address here when only the end of it changes, so this needs to be checked in the
+        // browser. If this was closed by going back, then the address has already changed.
+        await historyScript.InvokeVoidAsync("goBackFrom", AddressEnd);
     }
 
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
