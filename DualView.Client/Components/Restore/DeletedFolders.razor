@@ -1,0 +1,29 @@
+@inherits DeletedItemsBase<DeletedItem>
+
+<DeletedItemList Items="Items" LoadFailed="LoadFailed" Label="Deleted folders" IsRestoring="IsRestoring"
+                 OnRestore="Restore"/>
+
+@code {
+    protected override string ItemName => "folder";
+
+    protected override void Subscribe()
+    {
+        SignalR.OnMediaFoldersUpdated += ScheduleRefresh;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnMediaFoldersUpdated -= ScheduleRefresh;
+    }
+
+    protected override async Task<IReadOnlyList<DeletedItem>> FetchAsync()
+    {
+        return (await Database.GetDeletedMediaFoldersAsync(DeletedItemList.MaxItems + 1))
+            .Select(f => new DeletedItem(f.Id, f.Name, f.UpdatedAt)).ToList();
+    }
+
+    protected override Task RestoreOnServerAsync(long id)
+    {
+        return Database.RestoreMediaFolderAsync(id);
+    }
+}

@@ -1,0 +1,10 @@
+.maintenance-progress {
+    width: 100%;
+    height: 1.2rem;
+    accent-color: var(--bs-primary);
+}
+
+.maintenance-result {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}

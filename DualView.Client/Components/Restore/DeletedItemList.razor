@@ -1,0 +1,70 @@
+@* Rows of deleted folders or collections. The server only gives the latest ones. *@
+
+@if (Items == null)
+{
+    <div class="p-3">
+        @if (LoadFailed)
+        {
+            <p>The deleted items could not be loaded.</p>
+        }
+        else
+        {
+            <LoadingSpinner/>
+        }
+    </div>
+}
+else if (Items.Count < 1)
+{
+    <p class="p-3 text-secondary">Nothing deleted</p>
+}
+else
+{
+    <ul class="deleted-list" aria-label="@Label">
+        @foreach (var item in Items.Take(MaxItems))
+        {
+            <li class="deleted-item" @key="item.Id">
+                <div class="deleted-info">
+                    <span class="deleted-name">@item.Name</span>
+                    <span class="text-secondary" title="Deleted at">
+                        @item.DeletedAt.ToLocalTime().ToString("g")
+                    </span>
+                </div>
+                <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@IsRestoring(item.Id)"
+                        aria-label="@($"Restore {item.Name}")" @onclick="() => OnRestore.InvokeAsync(item.Id)">
+                    Restore
+                </button>
+            </li>
+        }
+    </ul>
+
+    @if (Items.Count > MaxItems)
+    {
+        <p class="px-3 text-secondary">Only the latest @MaxItems are shown.</p>
+    }
+}
+
+@code {
+    public const int MaxItems = 100;
+
+    /// <summary>
+    ///   Null while loading. Should have one item more than <see cref="MaxItems"/> if there are too many of them.
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public IReadOnlyList<DeletedItem>? Items { get; set; }
+
+    [Parameter]
+    public bool LoadFailed { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required string Label { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required Func<long, bool> IsRestoring { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public EventCallback<long> OnRestore { get; set; }
+}
