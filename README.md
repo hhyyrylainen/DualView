@@ -88,7 +88,7 @@ the proxy has access without a password**. Caddy adds them by default, but nginx
 location / {
     proxy_pass http://localhost:7362;
     proxy_http_version 1.1;
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header Upgrade $http_upgrade;
@@ -96,6 +96,11 @@ location / {
     client_max_body_size 50m;
 }
 ```
+
+The proxy also needs to keep the original `Host` header (or add `X-Forwarded-Host`), as requests sent by other websites
+are rejected by comparing it to the address of the website. Prefer a proxy that sets `X-Forwarded-For`, `X-Real-IP` or
+`Forwarded` to the address of the browser: login attempts are limited separately for each address. With only the other
+headers clients can make up their address, which leaves just the limit of 100 attempts per minute for everyone together.
 
 Check that the login works by opening the address in a private window: it has to ask for the password.
 
@@ -106,7 +111,8 @@ AlwaysRequireLogin: true
 ```
 
 The desktop app can't connect while this is on, as it doesn't support the login. The password also can't be changed, so
-set it before turning this on.
+set it before turning this on. As the proxy is expected to not add any headers, everyone behind it shares the same limit
+of 10 login attempts per minute.
 
 To connect without a proxy, for example through a VPN, set the address that the server listens to in the same file. Don't
 open this port to the internet.
@@ -116,3 +122,10 @@ ListenUrl: http://0.0.0.0:7362
 ```
 
 If the password is forgotten, set a new one on the computer running the server.
+
+Only `localhost` and loopback addresses like `127.0.0.1` work without a login on the computer running the server. Other
+names for the same computer need the password.
+
+A login is valid for 180 days after it was last used. Logging out only removes the login from that browser, it doesn't
+invalidate copies of the cookie. If a device is lost or a login may have been copied, change the password, which logs out
+all devices.
