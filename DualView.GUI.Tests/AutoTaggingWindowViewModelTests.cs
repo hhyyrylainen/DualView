@@ -818,6 +818,73 @@ public class AutoTaggingWindowViewModelTests
         Assert.Equal(1, changedCount);
     }
 
+    [Fact]
+    public async Task DismissWarningInAll_RemovesExactRawTagAcrossAllImagesInSingleBatch()
+    {
+        var database = CreateConfiguredDatabase(
+            [
+                new MediaFileDTO("img1.png", "h1") { Id = 1, MediaType = MediaType.Png, },
+                new MediaFileDTO("img2.png", "h2") { Id = 2, MediaType = MediaType.Png, },
+                new MediaFileDTO("img3.png", "h3") { Id = 3, MediaType = MediaType.Png, },
+            ],
+            new Dictionary<long, List<AppliedTagDTO>>
+            {
+                [1] = [],
+                [2] = [],
+                [3] = [],
+            });
+
+        var backendApi = Substitute.For<IBackendAPI>();
+        backendApi.SubmitAutoTagJobAsync(Arg.Any<AutoTagSubmitRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(new AutoTagJobSubmissionResponse
+            {
+                JobId = $"job-{call.Arg<AutoTagSubmitRequest>().MediaId}",
+                Status = "Pending",
+            }));
+        backendApi.GetAutoTagJobStatusAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var jobId = call.Arg<string>();
+                List<string> unparseable = jobId switch
+                {
+                    "job-1" => ["cinematic lighting", "unique_one",],
+                    "job-2" => ["cinematic lighting",],
+                    _ => ["cinematic lighting", "unique_three",],
+                };
+
+                return Task.FromResult(new AutoTagJobStatusResponse
+                {
+                    JobId = jobId,
+                    Status = "Completed",
+                    IsCompleted = true,
+                    ParsedTags = [CreateTagDto(1, "cat"),],
+                    UnparseableTags = unparseable,
+                });
+            });
+
+        using var vm = CreateViewModel(database, backendApi);
+        vm.PollInterval = TimeSpan.Zero;
+
+        await vm.InitializeForCollectionAsync(1, "Common Noise");
+        vm.TagAllMissing();
+        await WaitUntilAsync(() => !vm.IsTaggingActive && vm.Warnings.Count == 5);
+
+        var warningCollectionEvents = 0;
+        vm.Warnings.CollectionChanged += (_, _) => ++warningCollectionEvents;
+
+        var commonWarning = vm.Warnings.First(w => w.RawTag == "cinematic lighting");
+        commonWarning.DismissInAll();
+
+        Assert.Equal(1, warningCollectionEvents);
+        Assert.Equal(2, vm.Warnings.Count);
+        Assert.DoesNotContain(vm.Warnings, w => w.RawTag == "cinematic lighting");
+        Assert.Contains("unique_one", vm.VisibleItems[0].UnparseableSummary);
+        Assert.DoesNotContain("cinematic lighting", vm.VisibleItems[0].UnparseableSummary);
+        Assert.False(vm.VisibleItems[1].HasUnparseableSummary);
+        Assert.Contains("unique_three", vm.VisibleItems[2].UnparseableSummary);
+        Assert.DoesNotContain("cinematic lighting", vm.VisibleItems[2].UnparseableSummary);
+    }
+
     private static IClientDatabaseService CreateConfiguredDatabase(List<MediaFileDTO> media,
         Dictionary<long, List<AppliedTagDTO>> tagsByMedia)
     {

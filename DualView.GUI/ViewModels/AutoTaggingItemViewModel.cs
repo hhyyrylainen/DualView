@@ -60,9 +60,11 @@ public sealed class AutoTagWarningViewModel : ViewModelBase
 {
     private readonly Action<AutoTagWarningViewModel> openTagManagerAction;
     private readonly Action<AutoTagWarningViewModel> dismissAction;
+    private readonly Action<AutoTagWarningViewModel>? dismissInAllAction;
 
     public AutoTagWarningViewModel(long mediaId, string mediaName, string rawTag, string? customMessage,
-        Action<AutoTagWarningViewModel> openTagManagerAction, Action<AutoTagWarningViewModel> dismissAction)
+        Action<AutoTagWarningViewModel> openTagManagerAction, Action<AutoTagWarningViewModel> dismissAction,
+        Action<AutoTagWarningViewModel>? dismissInAllAction = null)
     {
         MediaId = mediaId;
         MediaName = mediaName;
@@ -70,6 +72,7 @@ public sealed class AutoTagWarningViewModel : ViewModelBase
         Message = customMessage ?? $"Unparseable tag \"{rawTag}\" on {mediaName}";
         this.openTagManagerAction = openTagManagerAction;
         this.dismissAction = dismissAction;
+        this.dismissInAllAction = dismissInAllAction;
     }
 
     public long MediaId { get; }
@@ -86,6 +89,11 @@ public sealed class AutoTagWarningViewModel : ViewModelBase
     public void Dismiss()
     {
         dismissAction(this);
+    }
+
+    public void DismissInAll()
+    {
+        dismissInAllAction?.Invoke(this);
     }
 }
 

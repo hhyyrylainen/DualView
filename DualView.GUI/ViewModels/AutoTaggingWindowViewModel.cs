@@ -1326,7 +1326,7 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
                 continue;
 
             newWarnings.Add(new AutoTagWarningViewModel(mediaId, mediaName, rawTag, null,
-                OpenTagManagerForWarning, DismissWarning));
+                OpenTagManagerForWarning, DismissWarning, DismissWarningInAll));
         }
 
         if (newWarnings.Count == 0)
@@ -1361,7 +1361,7 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
 
         var hadNoWarnings = Warnings.Count == 0;
         Warnings.Add(new AutoTagWarningViewModel(mediaId, mediaName, rawTag, customMessage,
-            OpenTagManagerForWarning, DismissWarning));
+            OpenTagManagerForWarning, DismissWarning, DismissWarningInAll));
         if (hadNoWarnings)
             IsWarningsPanelOpen = true;
 
@@ -1393,6 +1393,42 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
                     item.RemoveUnparseableTag(warning.RawTag);
             }
 
+            OnPropertyChanged(nameof(HasWarnings));
+            OnPropertyChanged(nameof(WarningsButtonText));
+        }
+    }
+
+    private void DismissWarningInAll(AutoTagWarningViewModel warning)
+    {
+        if (!warning.HasRawTag)
+        {
+            DismissWarning(warning);
+            return;
+        }
+
+        var targetTag = warning.RawTag;
+        var emptyMediaIds = new List<long>();
+
+        foreach (var pair in warningRawTagsByMedia)
+        {
+            if (!pair.Value.Remove(targetTag))
+                continue;
+
+            if (pair.Value.Count == 0)
+                emptyMediaIds.Add(pair.Key);
+
+            if (itemsByMediaId.TryGetValue(pair.Key, out var item))
+                item.RemoveUnparseableTag(targetTag);
+        }
+
+        for (var i = 0; i < emptyMediaIds.Count; ++i)
+            warningRawTagsByMedia.Remove(emptyMediaIds[i]);
+
+        var removed = Warnings.RemoveAll(item =>
+            item.HasRawTag && string.Equals(item.RawTag, targetTag, StringComparison.OrdinalIgnoreCase));
+
+        if (removed > 0)
+        {
             OnPropertyChanged(nameof(HasWarnings));
             OnPropertyChanged(nameof(WarningsButtonText));
         }

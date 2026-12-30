@@ -352,16 +352,23 @@
                                         <Grid RowDefinitions="Auto,Auto">
                                             <TextBlock Grid.Row="0" Text="{Binding Message}"
                                                        TextWrapping="Wrap" FontSize="12" />
-                                            <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6"
-                                                        HorizontalAlignment="Right" Margin="0,6,0,0">
-                                                <Button Content="Create Tag..."
-                                                        Command="{Binding CreateInTagManager}"
+                                            <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto" Margin="0,6,0,0">
+                                                <Button Grid.Column="0" Content="Dismiss in All"
+                                                        Command="{Binding DismissInAll}"
                                                         IsVisible="{Binding HasRawTag}"
                                                         Padding="6,2" FontSize="11"
-                                                        ToolTip.Tip="Open Tag Manager prefilled with this tag name" />
-                                                <Button Content="Dismiss" Command="{Binding Dismiss}"
-                                                        Padding="6,2" FontSize="11" />
-                                            </StackPanel>
+                                                        ToolTip.Tip="Dismiss this unparseable tag warning on all images" />
+                                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6"
+                                                            HorizontalAlignment="Right">
+                                                    <Button Content="Create Tag..."
+                                                            Command="{Binding CreateInTagManager}"
+                                                            IsVisible="{Binding HasRawTag}"
+                                                            Padding="6,2" FontSize="11"
+                                                            ToolTip.Tip="Open Tag Manager prefilled with this tag name" />
+                                                    <Button Content="Dismiss" Command="{Binding Dismiss}"
+                                                            Padding="6,2" FontSize="11" />
+                                                </StackPanel>
+                                            </Grid>
                                         </Grid>
                                     </Border>
                                 </DataTemplate>
