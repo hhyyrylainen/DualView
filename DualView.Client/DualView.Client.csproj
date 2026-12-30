@@ -17,6 +17,12 @@
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="11.0.1" />
   </ItemGroup>
 
+  <!-- Pages for testing the common components are only in development builds -->
+  <ItemGroup Condition="'$(Configuration)' != 'Debug'">
+    <Content Remove="Pages\Development\**" />
+    <Compile Remove="Pages\Development\**" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\DualView.Shared\DualView.Shared.csproj" />
   </ItemGroup>

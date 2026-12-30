@@ -1,0 +1,144 @@
+@page "/import"
+@using System.Diagnostics.CodeAnalysis
+@implements IAsyncDisposable
+@inject SignalRService SignalR
+@inject NavigationManager Navigation
+@inject ScriptLoader Scripts
+@inject ILogger<Importer> Logger
+
+<PageTitle>@(needsAttention ? "● New import - DualView" : "DualView - Import")</PageTitle>
+
+<div class="importer">
+    <nav class="nav nav-tabs importer-tabs" aria-label="Importer">
+        @foreach (var tab in Tabs)
+        {
+            <a class="nav-link @(tab.Id == CurrentTab ? "active" : null)" href="@GetTabUrl(tab.Id)"
+               aria-current="@(tab.Id == CurrentTab ? "page" : null)">
+                @titles.GetValueOrDefault(tab.Id, tab.Title)
+            </a>
+        }
+    </nav>
+
+    @* All tabs always exist so that changing tabs doesn't lose anything, and because they can update their titles *@
+    @foreach (var tab in Tabs)
+    {
+        <section class="importer-tab" @key="tab.Id" hidden="@(tab.Id != CurrentTab)" aria-label="@tab.Title">
+            <DynamicComponent Type="tab.Component" Parameters="GetParameters(tab.Id)"/>
+        </section>
+    }
+</div>
+
+@code {
+    private const string DefaultTab = "import";
+
+    private static readonly TabInfo[] Tabs =
+    [
+        new(DefaultTab, "Import", typeof(ImportTab)),
+        new("scan", "Scan", typeof(ScanTab)),
+        new("status", "Status", typeof(StatusTab)),
+        new("missing-tags", "Missing Tags", typeof(MissingTagsTab)),
+    ];
+
+    private readonly Dictionary<string, string> titles = new();
+
+    private ScriptModule? module;
+    private ScriptModule? attention;
+    private DotNetObjectReference<Importer>? self;
+    private bool needsAttention;
+    private bool disposed;
+
+    [SupplyParameterFromQuery(Name = "tab")]
+    public string? TabParameter { get; set; }
+
+    private string CurrentTab => Tabs.Any(t => t.Id == TabParameter) ? TabParameter! : DefaultTab;
+
+    /// <summary>
+    ///   Called when the user has seen this page after it wanted attention
+    /// </summary>
+    [JSInvokable]
+    public void OnPageVisited()
+    {
+        needsAttention = false;
+        StateHasChanged();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        SignalR.OnShowImporter -= OnShowImporter;
+
+        if (attention != null)
+        {
+            await attention.InvokeVoidAsync("dispose");
+            await attention.DisposeAsync();
+        }
+
+        if (module != null)
+            await module.DisposeAsync();
+
+        self?.Dispose();
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        self = DotNetObjectReference.Create(this);
+        module = Scripts.Get("./Pages/Importer.razor.js");
+        attention = module.GetObject("createAttention", self);
+
+        // The page is only an importer once it is completely loaded
+        SignalR.OnShowImporter += OnShowImporter;
+    }
+
+    private static string GetTabUrl(string tab)
+    {
+        return tab == DefaultTab ? "import" : $"import?tab={tab}";
+    }
+
+    private Dictionary<string, object?> GetParameters(string tab)
+    {
+        return new Dictionary<string, object?>
+        {
+            [nameof(ImporterTabBase.Active)] = tab == CurrentTab,
+            [nameof(ImporterTabBase.OnTitleChanged)] = EventCallback.Factory.Create<string>(this,
+                title => titles[tab] = title),
+        };
+    }
+
+    /// <summary>
+    ///   Tells the server that it doesn't need to start the desktop app, as the importer is already open here. Browsers
+    ///   don't allow pages to bring themselves to the front, so if this isn't visible the title is changed instead.
+    /// </summary>
+    private void OnShowImporter(Guid requestId)
+    {
+        _ = InvokeAsync(async () =>
+        {
+            if (disposed)
+                return;
+
+            try
+            {
+                await SignalR.ReportImporterShownAsync(requestId);
+            }
+            catch (Exception e)
+            {
+                // The server sends the request again if it doesn't get an answer
+                Logger.LogWarning(e, "Failed to report that the importer is shown");
+                return;
+            }
+
+            if (disposed || attention == null)
+                return;
+
+            needsAttention = await attention.InvokeAsync<bool>("request");
+            StateHasChanged();
+        });
+    }
+
+    private sealed record TabInfo(string Id, string Title,
+        [property: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)]
+        [param: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)]
+        Type Component);
+}

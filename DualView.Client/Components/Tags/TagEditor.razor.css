@@ -1,0 +1,60 @@
+.tag-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    min-width: 0;
+}
+
+.tag-title {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: bold;
+    text-align: center;
+}
+
+.tag-list {
+    height: 12rem;
+    overflow-y: auto;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius);
+}
+
+.tag-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.15rem 0.5rem;
+    cursor: pointer;
+}
+
+.tag-row:hover {
+    background-color: var(--bs-tertiary-bg);
+}
+
+.tag-selected, .tag-selected:hover {
+    background-color: var(--bs-primary-bg-subtle);
+}
+
+.tag-name {
+    overflow-wrap: anywhere;
+}
+
+.tag-count {
+    color: var(--bs-secondary-color);
+}
+
+.tag-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.4rem;
+}
+
+.tag-entry {
+    padding: 2px;
+    border-radius: var(--bs-border-radius);
+}
+
+.tag-invalid {
+    background-color: var(--bs-danger);
+}

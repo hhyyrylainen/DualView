@@ -1,0 +1,17 @@
+@page "/tags"
+@inherits LiveComponentBase
+
+<PageTitle>DualView - Tag Manager</PageTitle>
+
+<div class="container-fluid py-3">
+    <h1 class="h4">Tag Manager</h1>
+    <p class="text-secondary">This page is not implemented yet.</p>
+</div>
+
+@code {
+    /// <summary>
+    ///   Name of a new tag to start creating
+    /// </summary>
+    [SupplyParameterFromQuery(Name = "new")]
+    public string? NewTag { get; set; }
+}

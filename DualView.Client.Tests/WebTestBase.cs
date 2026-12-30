@@ -39,6 +39,9 @@ public abstract class WebTestBase : PageTest
     public void ListenToErrors()
     {
         AllowBrowserErrors = false;
+
+        // The default of 30 seconds makes failing tests very slow
+        Page.SetDefaultTimeout(10000);
         browserErrors.Clear();
         WatchErrors(Page);
         Context.Page += (_, page) => WatchErrors(page);
@@ -66,7 +69,7 @@ public abstract class WebTestBase : PageTest
     /// </summary>
     protected async Task OpenAsync(string address)
     {
-        await Page.GotoAsync(address);
+        await Page.GotoAsync(address, new() { Timeout = 30000 });
         await Expect(Page.Locator(".app-header")).ToBeVisibleAsync(new() { Timeout = 30000 });
     }
 
@@ -76,7 +79,7 @@ public abstract class WebTestBase : PageTest
     protected async Task<IPage> OpenTabAsync(string address)
     {
         var tab = await Context.NewPageAsync();
-        await tab.GotoAsync(address);
+        await tab.GotoAsync(address, new() { Timeout = 30000 });
         await Expect(tab.Locator(".app-header")).ToBeVisibleAsync(new() { Timeout = 30000 });
         return tab;
     }
@@ -87,6 +90,27 @@ public abstract class WebTestBase : PageTest
     protected async Task WaitForConnectionAsync(IPage? page = null)
     {
         await Expect((page ?? Page).Locator(".connection-ok")).ToBeVisibleAsync(new() { Timeout = 15000 });
+    }
+
+    /// <summary>
+    ///   Waits for something that isn't visible on the page, for example a change on the server
+    /// </summary>
+    protected static async Task WaitUntilAsync(Func<Task<bool>> condition, int seconds = 5)
+    {
+        for (var i = 0; i < seconds * 10; ++i)
+        {
+            if (await condition())
+                return;
+
+            await Task.Delay(100);
+        }
+
+        Assert.Fail("The condition didn't become true in time");
+    }
+
+    protected static Task WaitUntilAsync(Func<bool> condition, int seconds = 5)
+    {
+        return WaitUntilAsync(() => Task.FromResult(condition()), seconds);
     }
 
     /// <summary>

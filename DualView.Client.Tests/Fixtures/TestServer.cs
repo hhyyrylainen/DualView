@@ -20,19 +20,23 @@ namespace DualView.Client.Tests.Fixtures;
 public sealed class TestServer : IAsyncDisposable
 {
     private const string PublishedServerVariable = "DUALVIEW_TEST_SERVER";
-    private const int NormalPort = 7362;
+
+    // Below the ports that the operating system uses for outgoing connections, and doesn't include the normal port
+    private const int FirstPort = 20000;
+    private const int LastPort = 30000;
+
     private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(60);
 
     private readonly string baseFolder;
-    private readonly int port;
+    private readonly FileStream portReservation;
     private readonly ConcurrentQueue<string> output = new();
 
     private Process? process;
 
-    private TestServer(string baseFolder, int port)
+    private TestServer(string baseFolder, int port, FileStream portReservation)
     {
         this.baseFolder = baseFolder;
-        this.port = port;
+        this.portReservation = portReservation;
 
         // A different name than the one used with the browser makes sure that nothing depends on it
         BaseUrl = $"http://localhost:{port}";
@@ -41,6 +45,12 @@ public sealed class TestServer : IAsyncDisposable
         API = new WebAPIProxy(HttpClient);
         Data = new TestData(this);
     }
+
+    /// <summary>
+    ///   True when testing a published server instead of the development build
+    /// </summary>
+    public static bool IsPublished =>
+        !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(PublishedServerVariable));
 
     public string BaseUrl { get; }
 
@@ -66,7 +76,9 @@ public sealed class TestServer : IAsyncDisposable
     /// <param name="configuration">Extra lines for server-config.yaml</param>
     public static async Task<TestServer> StartNewAsync(string configuration = "")
     {
-        var server = new TestServer(Directory.CreateTempSubdirectory("dualview-test-").FullName, FindFreePort());
+        var (port, portReservation) = ReservePort();
+        var server = new TestServer(Directory.CreateTempSubdirectory("dualview-test-").FullName, port,
+            portReservation);
 
         // This must exist, otherwise .NET ignores the environment variable
         Directory.CreateDirectory(server.DataFolder);
@@ -202,19 +214,45 @@ public sealed class TestServer : IAsyncDisposable
     {
         await StopAsync();
         HttpClient.Dispose();
+        await portReservation.DisposeAsync();
         Directory.Delete(baseFolder, true);
     }
 
-    private static int FindFreePort()
+    /// <summary>
+    ///   Finds a free port, and keeps it reserved with a locked file. Without that, test processes running at the same
+    ///   time could select the same port and end up using the same server.
+    /// </summary>
+    private static (int Port, FileStream Reservation) ReservePort()
     {
+        var folder = Directory.CreateDirectory(Path.Join(Path.GetTempPath(), "dualview-test-ports")).FullName;
+
         while (true)
         {
-            using var listener = new TcpListener(IPAddress.Loopback, 0);
-            listener.Start();
-            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            var port = Random.Shared.Next(FirstPort, LastPort);
+            FileStream reservation;
 
-            if (port != NormalPort)
-                return port;
+            try
+            {
+                reservation = new FileStream(Path.Join(folder, port.ToString()), FileMode.OpenOrCreate,
+                    FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException)
+            {
+                // Used by another test
+                continue;
+            }
+
+            try
+            {
+                using var listener = new TcpListener(IPAddress.Loopback, port);
+                listener.Start();
+                return (port, reservation);
+            }
+            catch (SocketException)
+            {
+                // Used by some other program
+                reservation.Dispose();
+            }
         }
     }
 

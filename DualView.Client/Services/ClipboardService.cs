@@ -22,4 +22,17 @@ public class ClipboardService
         dialogs.ShowNotice($"The browser didn't allow copying this text:\n{text}", "Failed to copy");
         return false;
     }
+
+    /// <summary>
+    ///   Gets the text from the clipboard. The browser may ask for permission. Shows a message if it isn't allowed.
+    /// </summary>
+    public async Task<string?> ReadAsync()
+    {
+        var text = await module.InvokeAsync<string>("readText");
+
+        if (text == null)
+            dialogs.ShowNotice("The browser didn't allow reading the clipboard. Paste with the keyboard instead.");
+
+        return text;
+    }
 }

@@ -1,5 +1,6 @@
 @inherits LayoutComponentBase
 @using DualView.Client.Components.Dialogs
+@inject ViewerService Viewer
 
 <div class="app">
     <AppHeader/>
@@ -8,3 +9,10 @@
     </main>
     <DialogHost/>
 </div>
+
+@code {
+    protected override void OnInitialized()
+    {
+        Viewer.CleanAddress();
+    }
+}

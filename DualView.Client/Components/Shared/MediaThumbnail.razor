@@ -1,9 +1,12 @@
-@* Shows the thumbnail of a folder item. The actual loading is started by the lazy loading script of MediaGrid once
-   this is about to be scrolled into view, which is why the URL is in data-lazy-src instead of src. *@
+@* The preview of an item. The actual loading is started by the lazy loading script of MediaGrid once this is about to be
+   scrolled into view, which is why the address is in data-lazy-src instead of src.
 
-@if (Item.IsFolder)
+   All parameters are simple values as Blazor then doesn't need to update this when nothing has changed, which matters
+   with thousands of items. *@
+
+@if (Url == null)
 {
-    <img class="thumbnail folder-icon" src="images/folder.png" alt=""/>
+    <img class="thumbnail folder-icon" src="images/folder.png" alt="" draggable="false"/>
 }
 else if (failed)
 {
@@ -11,36 +14,50 @@ else if (failed)
 }
 else if (showAsVideo)
 {
-    <video class="thumbnail" data-lazy-src="@ThumbnailUrl" autoplay loop muted playsinline
-           @onerror="OnVideoFailed"></video>
+    <video class="thumbnail" data-lazy-src="@Url" autoplay loop muted playsinline @onerror="OnVideoFailed"></video>
 }
 else
 {
-    <img class="thumbnail" data-lazy-src="@ThumbnailUrl" alt="" @onerror="OnImageFailed"/>
+    <img class="thumbnail" data-lazy-src="@Url" alt="" draggable="false" @onerror="OnImageFailed"/>
 }
 
 @code {
+    private string? lastUrl;
     private bool showAsVideo;
     private bool failed;
 
+    /// <summary>
+    ///   Address of the thumbnail, null for folders
+    /// </summary>
     [Parameter]
     [EditorRequired]
-    public required ConfiguredMediaInfo Item { get; set; }
+    public string? Url { get; set; }
 
-    private string ThumbnailUrl => Item.IsCollection
-        ? $"api/v1/Collection/{Item.Id}/thumbnail"
-        : $"api/v1/MediaContent/{Item.Id}/thumbnail";
+    /// <summary>
+    ///   The thumbnail is a video, which is the case for videos
+    /// </summary>
+    [Parameter]
+    public bool IsVideo { get; set; }
 
-    protected override void OnInitialized()
+    /// <summary>
+    ///   It isn't known if the thumbnail is an image or a video, which is the case for collections
+    /// </summary>
+    [Parameter]
+    public bool TypeUnknown { get; set; }
+
+    protected override void OnParametersSet()
     {
-        showAsVideo = !Item.MediaType.IsImage();
+        if (Url == lastUrl)
+            return;
+
+        lastUrl = Url;
+        showAsVideo = IsVideo;
+        failed = false;
     }
 
     private void OnImageFailed()
     {
-        // Server uses video files as thumbnails for videos, and for collections it isn't known beforehand which type
-        // the preview is
-        if (Item.IsCollection)
+        if (TypeUnknown)
         {
             showAsVideo = true;
         }

@@ -11,11 +11,29 @@
     padding: 0.5rem;
 }
 
+.search-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0 0.5rem 0.5rem;
+}
+
+.search-recursive {
+    white-space: nowrap;
+}
+
+.collection-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0 0.5rem 0.5rem;
+}
+
 .collection-header {
     font-size: 1.2rem;
     font-weight: bold;
     margin: 0;
-    padding: 0 0.5rem 0.5rem;
     overflow-wrap: anywhere;
 }
 
@@ -45,10 +63,4 @@
     gap: 0.5rem;
     padding: 0.4rem 0.6rem;
     background-color: var(--bs-tertiary-bg);
-}
-
-.pagination-controls {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
 }

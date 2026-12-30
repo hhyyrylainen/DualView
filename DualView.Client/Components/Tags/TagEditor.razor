@@ -1,0 +1,268 @@
+@* Shows and edits the tags of one or more targets. Tags that aren't on all targets are shown with a count. *@
+@inherits LiveComponentBase
+
+<div class="tag-editor">
+    <h3 class="tag-title">@Title</h3>
+
+    <div class="tag-list" role="listbox" aria-label="@Title" tabindex="0" @onkeydown="OnListKeyDown">
+        @foreach (var tag in tags)
+        {
+            <div @key="tag.Name" role="option" class="tag-row @(tag.Name == selectedTag ? "tag-selected" : null)"
+                 aria-selected="@(tag.Name == selectedTag ? "true" : "false")" @onclick="() => selectedTag = tag.Name">
+                <span class="tag-name">@tag.Name</span>
+                <span class="tag-count" title="On this many items">@tag.Count</span>
+            </div>
+        }
+    </div>
+
+    <div class="tag-actions">
+        <button type="button" class="btn btn-outline-danger btn-sm" disabled="@(selectedTag == null || working)"
+                @onclick="DeleteSelected">
+            Delete selected
+        </button>
+        <a class="btn btn-outline-secondary btn-sm" target="_blank" href="@TagManagerUrl">Tag manager</a>
+    </div>
+
+    <div class="tag-entry @(invalid ? "tag-invalid" : null)">
+        <AutocompleteInput Value="@text" ValueChanged="t => text = t" Search="SearchTags" OnEnter="AddTag"
+                           CssClass="form-control-sm" placeholder="Type a tag and press Enter"
+                           aria-label="New tag" disabled="@(Source == null || TargetIds.Count == 0)"/>
+    </div>
+</div>
+
+@code {
+    private List<(string Name, int Count)> tags = [];
+    private IReadOnlyList<long> loadedTargets = [];
+    private TagSource? loadedSource;
+    private string? selectedTag;
+    private string text = string.Empty;
+    private bool invalid;
+    private bool working;
+    private int loadVersion;
+
+    /// <summary>
+    ///   What the IDs mean
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public required TagSource Source { get; set; }
+
+    /// <summary>
+    ///   Changes apply to all of these
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public required IReadOnlyList<long> TargetIds { get; set; }
+
+    [Parameter]
+    public string Title { get; set; } = "Tags";
+
+    /// <summary>
+    ///   Called after tags are added or removed with this editor
+    /// </summary>
+    [Parameter]
+    public EventCallback OnTagsChanged { get; set; }
+
+    private string TagManagerUrl => string.IsNullOrWhiteSpace(text)
+        ? "tags"
+        : $"tags?new={Uri.EscapeDataString(text.Trim())}";
+
+    /// <summary>
+    ///   Loads the tags again. Call this if something else may have changed them.
+    /// </summary>
+    public async Task ReloadAsync()
+    {
+        await TryAsync("Failed to load tags", LoadTags);
+        StateHasChanged();
+    }
+
+    protected override void Subscribe()
+    {
+        SignalR.OnMediaUpdated += OnMediaUpdated;
+        SignalR.OnCollectionUpdated += OnCollectionUpdated;
+        SignalR.OnUploadSectionUpdated += OnUploadSectionUpdated;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnMediaUpdated -= OnMediaUpdated;
+        SignalR.OnCollectionUpdated -= OnCollectionUpdated;
+        SignalR.OnUploadSectionUpdated -= OnUploadSectionUpdated;
+    }
+
+    protected override Task RefreshAsync()
+    {
+        return LoadTags();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // The parent may create a new list on each render
+        if (loadedSource == Source && loadedTargets.SequenceEqual(TargetIds))
+            return;
+
+        loadedSource = Source;
+        loadedTargets = TargetIds.Distinct().ToList();
+        tags = [];
+        selectedTag = null;
+        await TryAsync("Failed to load tags", LoadTags);
+    }
+
+    private async Task LoadTags()
+    {
+        var version = ++loadVersion;
+        var results = await Task.WhenAll(loadedTargets.Select(id => Source.LoadAsync(Database, id)));
+
+        if (version != loadVersion)
+            return;
+
+        tags = results
+            .SelectMany(t => t.Select(AppliedTagText.ToText).Distinct(StringComparer.OrdinalIgnoreCase))
+            .GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
+            .Select(g => (g.First(), g.Count()))
+            .OrderBy(t => t.Item1, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (tags.All(t => t.Name != selectedTag))
+            selectedTag = null;
+    }
+
+    private Task<List<string>> SearchTags(string search)
+    {
+        return Database.GetTagSuggestionsAsync(search, 100);
+    }
+
+    private async Task AddTag()
+    {
+        if (working || string.IsNullOrWhiteSpace(text))
+            return;
+
+        working = true;
+        try
+        {
+            var targets = loadedTargets;
+            var source = Source;
+
+            AppliedTagDTO? tag;
+            try
+            {
+                tag = await Database.ParseTagAsync(text.Trim());
+            }
+            catch (Exception)
+            {
+                // The server responds with an error if the text isn't a valid tag
+                tag = null;
+            }
+
+            if (tag == null)
+            {
+                await FlashInvalid();
+                return;
+            }
+
+            await TryAsync("Failed to add tag", async () =>
+            {
+                await source.AddAsync(Database, targets, tag);
+                text = string.Empty;
+                await LoadTags();
+                await OnTagsChanged.InvokeAsync();
+            });
+        }
+        finally
+        {
+            working = false;
+        }
+    }
+
+    private async Task DeleteSelected()
+    {
+        if (selectedTag == null || working)
+            return;
+
+        working = true;
+        try
+        {
+            var name = selectedTag;
+            await TryAsync("Failed to remove tag", async () =>
+            {
+                foreach (var target in loadedTargets)
+                {
+                    foreach (var tag in await Source.LoadAsync(Database, target))
+                    {
+                        if (string.Equals(AppliedTagText.ToText(tag), name, StringComparison.OrdinalIgnoreCase))
+                            await Source.RemoveAsync(Database, target, tag.Id);
+                    }
+                }
+
+                await LoadTags();
+                await OnTagsChanged.InvokeAsync();
+            });
+        }
+        finally
+        {
+            working = false;
+        }
+    }
+
+    private async Task FlashInvalid()
+    {
+        for (var i = 0; i < 2; ++i)
+        {
+            invalid = true;
+            StateHasChanged();
+            await Task.Delay(250);
+            invalid = false;
+            StateHasChanged();
+
+            if (i == 0)
+                await Task.Delay(150);
+        }
+    }
+
+    private async Task OnListKeyDown(KeyboardEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case "Delete":
+                await DeleteSelected();
+                break;
+            case "ArrowDown":
+                MoveSelection(1);
+                break;
+            case "ArrowUp":
+                MoveSelection(-1);
+                break;
+        }
+    }
+
+    private void MoveSelection(int offset)
+    {
+        if (tags.Count == 0)
+            return;
+
+        var index = tags.FindIndex(t => t.Name == selectedTag);
+        selectedTag = tags[Math.Clamp(index + offset, 0, tags.Count - 1)].Name;
+    }
+
+    private void OnMediaUpdated(long id)
+    {
+        ReloadIfTarget(TagSource.Media, id);
+    }
+
+    private void OnCollectionUpdated(long id)
+    {
+        ReloadIfTarget(TagSource.Collection, id);
+    }
+
+    private void OnUploadSectionUpdated(long id)
+    {
+        ReloadIfTarget(TagSource.UploadSection, id);
+    }
+
+    private void ReloadIfTarget(TagSource source, long id)
+    {
+        // Changes by this editor are already loaded once it is done
+        if (Source == source && !working && loadedTargets.Contains(id))
+            RunInBackground("Failed to load tags", LoadTags);
+    }
+}

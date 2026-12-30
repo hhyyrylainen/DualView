@@ -1,0 +1,38 @@
+<TagEditor Source="Source" TargetIds="TargetIds"/>
+
+<div class="dialog-buttons mt-3">
+    <button type="button" class="btn btn-primary" @onclick="() => Dialog.Close()">Close</button>
+</div>
+
+@code {
+    [CascadingParameter]
+    public required DialogReference Dialog { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required TagSource Source { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required IReadOnlyList<long> TargetIds { get; set; }
+
+    public static DialogReference ShowForMedia(IDialogService dialogs, IReadOnlyList<long> mediaIds)
+    {
+        return Show(dialogs, "Edit Media Tags", TagSource.Media, mediaIds);
+    }
+
+    public static DialogReference ShowForCollection(IDialogService dialogs, long collectionId)
+    {
+        return Show(dialogs, "Edit Collection Tags", TagSource.Collection, [collectionId]);
+    }
+
+    private static DialogReference Show(IDialogService dialogs, string title, TagSource source,
+        IReadOnlyList<long> ids)
+    {
+        return dialogs.Show<TagEditorDialog>(title, new Dictionary<string, object?>
+        {
+            [nameof(Source)] = source,
+            [nameof(TargetIds)] = ids,
+        });
+    }
+}

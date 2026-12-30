@@ -47,7 +47,7 @@ public class SharedData
             [
                 ("playable.webm", await TestImage.CreateVideoAsync()),
                 ("between.png", data.CreateUniqueImage()),
-                ("unplayable.mkv", await TestImage.CreateVideoAsync("video.mkv", "libx264")),
+                ("unplayable.mkv", await TestImage.CreateVideoAsync("video.mkv", "mpeg4")),
             ]),
             Section = await data.CreateSectionAsync("Test section", 5),
         };

@@ -44,3 +44,27 @@
     padding: 1rem;
     overflow: auto;
 }
+
+.app-dialog-full {
+    width: 100vw;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    border: none;
+    border-radius: 0;
+}
+
+.app-dialog-full .app-dialog-content {
+    height: 100%;
+    max-height: none;
+}
+
+.app-dialog-full .app-dialog-header {
+    padding: 0.3rem 0.6rem;
+}
+
+.app-dialog-full .app-dialog-body {
+    flex: 1;
+    padding: 0;
+    overflow: hidden;
+}

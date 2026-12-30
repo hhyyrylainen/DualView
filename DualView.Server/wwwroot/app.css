@@ -6,6 +6,12 @@ h1:focus {
     outline: none;
 }
 
+/* The default is too dark to read easily */
+[data-bs-theme=dark] .btn-outline-secondary {
+    --bs-btn-color: var(--bs-body-color);
+    --bs-btn-disabled-color: var(--bs-secondary-color);
+}
+
 /* Common parts of dialog contents */
 
 .dialog-message {
@@ -19,6 +25,20 @@ h1:focus {
     flex-wrap: wrap;
     justify-content: center;
     gap: 0.5rem;
+}
+
+/* Created by the script of MediaGrid */
+.drag-label {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 2000;
+    padding: 0.2rem 0.5rem;
+    pointer-events: none;
+    white-space: nowrap;
+    color: var(--bs-body-bg);
+    background-color: var(--bs-body-color);
+    border-radius: var(--bs-border-radius);
 }
 
 .blazor-error-boundary {

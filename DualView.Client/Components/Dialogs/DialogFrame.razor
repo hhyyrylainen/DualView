@@ -1,7 +1,7 @@
 @implements IAsyncDisposable
 @inject ScriptLoader Scripts
 
-<dialog class="app-dialog @(Dialog.Size == DialogSize.Large ? "app-dialog-large" : null)" @ref="element"
+<dialog class="app-dialog @SizeClass" @ref="element"
         aria-labelledby="@titleId">
     <div class="app-dialog-content">
         <header class="app-dialog-header">
@@ -26,6 +26,13 @@
     [Parameter]
     [EditorRequired]
     public required DialogReference Dialog { get; set; }
+
+    private string? SizeClass => Dialog.Size switch
+    {
+        DialogSize.Large => "app-dialog-large",
+        DialogSize.FullScreen => "app-dialog-full",
+        _ => null,
+    };
 
     [JSInvokable]
     public void Cancel()

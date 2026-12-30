@@ -24,5 +24,8 @@ builder.Services.AddScoped<ScriptLoader>();
 builder.Services.AddScoped<DialogService>();
 builder.Services.AddScoped<IDialogService>(services => services.GetRequiredService<DialogService>());
 builder.Services.AddScoped<ClipboardService>();
+builder.Services.AddScoped<ViewerService>();
+builder.Services.AddScoped<MediaVersions>();
+builder.Services.AddScoped<MediaGridRegistry>();
 
 await builder.Build().RunAsync();

@@ -1,0 +1,15 @@
+@* The viewer as an overlay, opened with ViewerService *@
+
+<MediaViewer Item="Item" Browse="Browse" OnTitleChanged="title => Dialog.Title = title"/>
+
+@code {
+    [CascadingParameter]
+    public required DialogReference Dialog { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required MediaItem Item { get; set; }
+
+    [Parameter]
+    public IMediaBrowse? Browse { get; set; }
+}

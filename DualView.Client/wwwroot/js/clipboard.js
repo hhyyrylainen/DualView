@@ -21,3 +21,14 @@ export async function copyText(text) {
     if (!copied)
         throw new Error("The browser didn't allow copying");
 }
+
+/**
+ * @returns The text or null if not allowed
+ */
+export async function readText() {
+    try {
+        return await navigator.clipboard.readText();
+    } catch {
+        return null;
+    }
+}

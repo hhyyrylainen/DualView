@@ -72,4 +72,9 @@ public enum DialogSize
 {
     Normal,
     Large,
+
+    /// <summary>
+    ///   Uses the whole browser window, without margins around the contents
+    /// </summary>
+    FullScreen,
 }

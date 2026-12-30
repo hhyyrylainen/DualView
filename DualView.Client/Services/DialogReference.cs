@@ -16,11 +16,12 @@ public sealed class DialogReference
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] Type componentType,
         Dictionary<string, object?>? parameters, DialogSize size, Action<DialogReference> onChanged)
     {
+        // This needs to be first as setting the title already uses it
+        this.onChanged = onChanged;
         Title = title;
         ComponentType = componentType;
         Parameters = parameters;
         Size = size;
-        this.onChanged = onChanged;
     }
 
     public string Title
