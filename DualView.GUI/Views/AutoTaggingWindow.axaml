@@ -224,8 +224,7 @@
                                                 </ItemsControl.ItemsPanel>
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate x:DataType="vm:AutoTagExistingTagViewModel">
-                                                        <Border Classes="existing-tag"
-                                                                ToolTip.Tip="Existing tag already on this image">
+                                                        <Border Classes="existing-tag">
                                                             <TextBlock Text="{Binding Text}" VerticalAlignment="Center" />
                                                         </Border>
                                                     </DataTemplate>
@@ -242,16 +241,14 @@
                                                 </ItemsControl.ItemsPanel>
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate x:DataType="vm:AutoTagPendingTagViewModel">
-                                                        <Border Classes="pending-tag"
-                                                                ToolTip.Tip="{Binding ToolTipText}">
+                                                        <Border Classes="pending-tag">
                                                             <StackPanel Orientation="Horizontal">
                                                                 <TextBlock Text="{Binding Text}"
                                                                            VerticalAlignment="Center"
                                                                            Foreground="#12401E"
                                                                            FontWeight="Medium" />
                                                                 <Button Content="✕" Classes="reject-tag"
-                                                                        Command="{Binding Remove}"
-                                                                        ToolTip.Tip="Reject / remove this pending tag (or right-click tag)" />
+                                                                        Command="{Binding Remove}" />
                                                             </StackPanel>
                                                         </Border>
                                                     </DataTemplate>

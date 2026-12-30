@@ -793,7 +793,7 @@ public class AutoTaggingWindowViewModelTests
     }
 
     [Fact]
-    public void PendingTag_ToolTipMentionsRightClickAndRemovingUpdatesCounts()
+    public void PendingTag_RemovingUpdatesCounts()
     {
         var changedCount = 0;
         var item = new AutoTaggingItemViewModel(
@@ -806,9 +806,6 @@ public class AutoTaggingWindowViewModelTests
 
         item.AppendPendingTags([CreateTagDto(1, "ai tag"),], isManual: false);
         item.AppendPendingTags([CreateTagDto(2, "manual tag"),], isManual: true);
-
-        Assert.Contains("right-click", item.PendingTags[0].ToolTipText, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("right-click", item.PendingTags[1].ToolTipText, StringComparison.OrdinalIgnoreCase);
 
         changedCount = 0;
         item.PendingTags[0].Remove();

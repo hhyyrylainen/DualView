@@ -46,10 +46,6 @@ public sealed class AutoTagPendingTagViewModel : ViewModelBase
     public string Text { get; }
     public bool IsManual { get; }
 
-    public string ToolTipText => IsManual
-        ? "Manually added tag (pending apply). Click ✕ or right-click to remove."
-        : "AI-suggested tag (pending apply). Click ✕ or right-click to reject.";
-
     public void Remove()
     {
         removeAction(this);
