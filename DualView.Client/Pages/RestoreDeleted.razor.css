@@ -1,0 +1,15 @@
+.deleted-page {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+}
+
+.deleted-tabs {
+    padding: 0.4rem 0.5rem 0;
+}
+
+.deleted-tab {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+}

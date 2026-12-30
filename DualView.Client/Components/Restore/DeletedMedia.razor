@@ -1,0 +1,172 @@
+@inherits DeletedItemsBase<MediaFileDTO>
+
+<div class="deleted-media">
+    <div class="deleted-media-items">
+        @if (Items == null)
+        {
+            <div class="p-3">
+                @if (LoadFailed)
+                {
+                    <p>The deleted media could not be loaded.</p>
+                }
+                else
+                {
+                    <LoadingSpinner/>
+                }
+            </div>
+        }
+        else if (Items.Count < 1)
+        {
+            <p class="p-3 text-secondary">Nothing deleted</p>
+        }
+        else
+        {
+            <MediaGrid Items="gridItems" GetItemUrl="i => ViewerService.GetPageUrl(i.Id)" ItemWidth="150"
+                       ItemHeight="250" Label="Deleted media">
+                <MenuContent Context="item">
+                    <MenuItem OnClick="() => Restore(item.Id)">Restore</MenuItem>
+                </MenuContent>
+                <AfterItem Context="item">
+                    <div class="deleted-details">
+                        <span class="text-secondary" title="Deleted at">@GetDeletedAt(item.Id)</span>
+                        <button type="button" class="btn btn-outline-secondary btn-sm"
+                                disabled="@IsRestoring(item.Id)" aria-label="@($"Restore {item.Name}")"
+                                @onclick="() => Restore(item.Id)">
+                            Restore
+                        </button>
+                    </div>
+                </AfterItem>
+            </MediaGrid>
+        }
+    </div>
+
+    @* The total number of pages isn't known *@
+    <nav class="deleted-media-pages" aria-label="Pages">
+        <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@(Page <= 1)"
+                @onclick="() => GoToPage(Page - 1)">
+            Previous
+        </button>
+        <span>Page @Page</span>
+        <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@(!hasNextPage)"
+                @onclick="() => GoToPage(Page + 1)">
+            Next
+        </button>
+    </nav>
+</div>
+
+@code {
+    private const int PageSize = 100;
+
+    private IReadOnlyList<MediaItem> gridItems = [];
+    private Dictionary<long, DateTime> deletionTimes = new();
+    private bool hasNextPage;
+    private int loadedPage;
+
+    /// <summary>
+    ///   Starts from 1
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public int Page { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required Func<int, string> GetPageUrl { get; set; }
+
+    protected override string ItemName => "media file";
+
+    protected override void Subscribe()
+    {
+        SignalR.OnMediaUpdated += OnMediaUpdated;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnMediaUpdated -= OnMediaUpdated;
+    }
+
+    protected override Task OnInitializedAsync()
+    {
+        // Loaded when the page number is set
+        return Task.CompletedTask;
+    }
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (loadedPage == Page)
+            return Task.CompletedTask;
+
+        loadedPage = Page;
+        return Load();
+    }
+
+    protected override async Task<IReadOnlyList<MediaFileDTO>> FetchAsync()
+    {
+        // One extra to know if there is a next page
+        return await Database.GetDeletedMediaAsync(PageSize + 1, (Page - 1) * PageSize);
+    }
+
+    protected override void OnLoaded()
+    {
+        var media = Items!.Take(PageSize).ToList();
+        hasNextPage = Items!.Count > PageSize;
+        deletionTimes = media.ToDictionary(m => m.Id, m => m.UpdatedAt);
+        gridItems = media.Select(MediaItem.From).ToList();
+
+        // Everything on the last page was restored
+        if (media.Count < 1 && Page > 1)
+            GoToPage(Page - 1, true);
+    }
+
+    protected override Task RestoreOnServerAsync(long id)
+    {
+        return Database.RestoreMediaAsync(id);
+    }
+
+    protected override Task OnRestoredAsync(long id)
+    {
+        return TryAsync("Failed to check paired collections", () => WarnAboutUnbalancedPairedCollections(id));
+    }
+
+    private void GoToPage(int page)
+    {
+        GoToPage(page, false);
+    }
+
+    private void GoToPage(int page, bool replace)
+    {
+        Navigation.NavigateTo(GetPageUrl(page), replace: replace);
+    }
+
+    private string? GetDeletedAt(long id)
+    {
+        return deletionTimes.TryGetValue(id, out var time) ? time.ToLocalTime().ToString("g") : null;
+    }
+
+    private async Task WarnAboutUnbalancedPairedCollections(long mediaId)
+    {
+        var unbalancedCollections = new List<string>();
+
+        foreach (var collectionId in await Database.GetMediaCollectionsAsync(mediaId))
+        {
+            var collection = await Requests.GetOrNullAsync(() => Database.GetCollectionAsync(collectionId));
+            if (collection == null || collection.ImageGroupSize <= 1)
+                continue;
+
+            var contents = await Database.GetCollectionContents(collectionId);
+            if (contents.Count(m => !m.IsDeleted) % collection.ImageGroupSize != 0)
+                unbalancedCollections.Add(collection.Name);
+        }
+
+        if (unbalancedCollections.Count > 0)
+        {
+            Dialogs.ShowNotice("Restoring this image made these paired collections unbalanced: " +
+                $"{string.Join(", ", unbalancedCollections)}.", "Warning");
+        }
+    }
+
+    private void OnMediaUpdated(long id)
+    {
+        ScheduleRefresh();
+    }
+}

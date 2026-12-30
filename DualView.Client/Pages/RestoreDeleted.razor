@@ -1,12 +1,65 @@
 @page "/deleted"
-@inherits LiveComponentBase
+@using DualView.Client.Components.Restore
 
 <PageTitle>DualView - Restore Deleted</PageTitle>
 
-<div class="container-fluid py-3">
-    <h1 class="h4">Restore Deleted</h1>
-    <p class="text-secondary">This page is not implemented yet.</p>
+<div class="deleted-page">
+    <h1 class="visually-hidden">Restore Deleted</h1>
+
+    <nav class="nav nav-tabs deleted-tabs" aria-label="Type of deleted items">
+        @foreach (var (id, title) in Tabs)
+        {
+            <a class="nav-link @(id == CurrentTab ? "active" : null)" href="@GetUrl(id)"
+               aria-current="@(id == CurrentTab ? "page" : null)">
+                @title
+            </a>
+        }
+    </nav>
+
+    <div class="deleted-tab">
+        @switch (CurrentTab)
+        {
+            case CollectionsTab:
+                <DeletedCollections/>
+                break;
+            case MediaTab:
+                <DeletedMedia Page="@Math.Max(1, PageParameter ?? 1)" GetPageUrl="GetMediaPageUrl"/>
+                break;
+            default:
+                <DeletedFolders/>
+                break;
+        }
+    </div>
 </div>
 
 @code {
+    private const string PageAddress = "deleted";
+    private const string FoldersTab = "folders";
+    private const string CollectionsTab = "collections";
+    private const string MediaTab = "media";
+
+    private static readonly (string Id, string Title)[] Tabs =
+    [
+        (FoldersTab, "Folders"),
+        (CollectionsTab, "Collections"),
+        (MediaTab, "Media"),
+    ];
+
+    [SupplyParameterFromQuery(Name = "tab")]
+    public string? TabParameter { get; set; }
+
+    [SupplyParameterFromQuery(Name = "page")]
+    public int? PageParameter { get; set; }
+
+    private string CurrentTab => Tabs.Any(t => t.Id == TabParameter) ? TabParameter! : FoldersTab;
+
+    private static string GetUrl(string tab)
+    {
+        return tab == FoldersTab ? PageAddress : $"{PageAddress}?tab={tab}";
+    }
+
+    private static string GetMediaPageUrl(int page)
+    {
+        return page <= 1 ? GetUrl(MediaTab) : $"{GetUrl(MediaTab)}&page={page}";
+    }
 }
