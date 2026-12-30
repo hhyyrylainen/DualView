@@ -1,0 +1,146 @@
+using System.Net;
+using System.Net.Http.Json;
+using DualView.Shared.Requests;
+using DualView.Shared.Responses;
+
+namespace DualView.Client.Tests;
+
+/// <summary>
+///   Tests which requests are allowed with and without a login
+/// </summary>
+[Parallelizable(ParallelScope.Self)]
+[TestFixture]
+public class LoginAccessTests : LoginTestBase
+{
+    [Test]
+    public async Task PasswordCanOnlyBeSetLocally()
+    {
+        using var client = Server.CreateRemoteClient();
+        using var rejected = await client.PutAsJsonAsync("/api/v1/Auth/password", new SetWebPasswordRequest
+        {
+            Password = Password,
+        });
+        Assert.That(rejected.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+
+        using var tooShort = await SetPasswordAsync("short");
+        Assert.That(tooShort.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+
+        // Even with a login other devices can't change the password
+        await LoginAsync(client, Password);
+        using var forbidden = await client.PutAsJsonAsync("/api/v1/Auth/password", new SetWebPasswordRequest
+        {
+            Password = "something else here",
+        });
+        Assert.That(forbidden.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        using var forbiddenRemove = await client.DeleteAsync("/api/v1/Auth/password");
+        Assert.That(forbiddenRemove.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+    }
+
+    [Test]
+    public async Task EverythingNeedsLogin()
+    {
+        using var client = Server.CreateRemoteClient();
+        await AssertAllRejectedAsync(client);
+
+        await LoginAsync(client, Password);
+        foreach (var address in ProtectedAddresses)
+        {
+            using var response = await client.GetAsync(address);
+            Assert.That(response.StatusCode, Is.Not.EqualTo(HttpStatusCode.Unauthorized), address);
+        }
+
+        // The password must not be available anywhere
+        var settings = await client.GetStringAsync("/api/v1/Settings");
+        Assert.That(settings, Does.Not.Contain("assword"));
+    }
+
+    [Test]
+    [TestCase("Forwarded", "for=192.0.2.1")]
+    [TestCase("X-Forwarded-For", "192.0.2.1")]
+    [TestCase("X-Forwarded-Host", "example.com")]
+    [TestCase("x-forwarded-proto", "https")]
+    [TestCase("X-Real-IP", "127.0.0.1")]
+    public async Task ProxiedRequestsAreNotLocal(string header, string value)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/ping");
+        request.Headers.Add(header, value);
+        using var response = await Server.HttpClient.SendAsync(request);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+    }
+
+    [Test]
+    public async Task CookieIsProtected()
+    {
+        using var handler = new HttpClientHandler { UseCookies = false };
+        using var client = new HttpClient(handler) { BaseAddress = new Uri(Server.BaseUrl) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/Auth/login");
+        request.Headers.Add("X-Forwarded-Proto", "https");
+        request.Content = JsonContent.Create(new WebLoginRequest { Password = Password });
+        using var response = await client.SendAsync(request);
+
+        var cookie = response.Headers.GetValues("Set-Cookie").Single().ToLowerInvariant();
+        Assert.That(cookie, Does.Contain("httponly").And.Contain("samesite=strict").And.Contain("secure")
+            .And.Contain("expires="));
+    }
+
+    [Test]
+    public async Task LoginSurvivesRestart()
+    {
+        using var client = Server.CreateRemoteClient();
+        await LoginAsync(client, Password);
+        await Server.RestartAsync();
+        using var response = await client.GetAsync("/api/v1/ping");
+        Assert.That(response.IsSuccessStatusCode);
+    }
+
+    [Test]
+    public async Task RemovingPasswordPreventsLogin()
+    {
+        using var client = Server.CreateRemoteClient();
+        await LoginAsync(client, Password);
+
+        await RemovePasswordAsync();
+        await AssertAllRejectedAsync(client);
+    }
+
+    [Test]
+    public async Task AttemptsAreLimited()
+    {
+        using var client = Server.CreateRemoteClient();
+        var limited = false;
+
+        for (var i = 0; i < 15 && !limited; ++i)
+        {
+            using var response = await client.PostAsJsonAsync("/api/v1/Auth/login", new WebLoginRequest
+            {
+                Password = "wrong",
+            });
+            limited = response.StatusCode == HttpStatusCode.TooManyRequests;
+        }
+
+        Assert.That(limited);
+    }
+
+    [Test]
+    public async Task LoginCanAlwaysBeRequired()
+    {
+        Server.WriteConfiguration("AlwaysRequireLogin: true");
+        await Server.RestartAsync();
+
+        using var client = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() });
+        client.BaseAddress = new Uri(Server.BaseUrl);
+        await AssertAllRejectedAsync(client);
+
+        // A proxy may make anyone look local, so the password can't be changed in this mode
+        await LoginAsync(client, Password);
+        using var change = await client.PutAsJsonAsync("/api/v1/Auth/password", new SetWebPasswordRequest
+        {
+            Password = Password,
+        });
+        Assert.That(change.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+
+        var status = await client.GetFromJsonAsync<WebLoginStatusResponse>("/api/v1/Auth/status");
+        Assert.That(status!.HasAccess);
+        Assert.That(status.CanChangePassword, Is.False);
+    }
+}

@@ -1,0 +1,5 @@
+.error-details {
+    max-height: 40dvh;
+    padding: 0.5rem;
+    background-color: var(--bs-tertiary-bg);
+}

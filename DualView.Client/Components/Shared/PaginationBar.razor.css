@@ -1,0 +1,9 @@
+.pagination-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.page-status {
+    white-space: nowrap;
+}

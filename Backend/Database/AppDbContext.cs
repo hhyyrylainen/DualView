@@ -13,6 +13,7 @@ public class AppDbContext : DbContext
     }
 
     public DbSet<DualViewSettings> AppSettings { get; set; }
+    public DbSet<WebLogin> WebLogins { get; set; }
 
     public DbSet<MaintenanceJobRecord> MaintenanceJobRecords { get; set; }
 

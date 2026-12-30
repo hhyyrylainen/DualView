@@ -1,0 +1,92 @@
+@implements IDisposable
+@inject ISignalRService SignalR
+@inject LoginState LoginState
+@inject LoginService LoginService
+@inject IDialogService Dialogs
+@inject NavigationManager Navigation
+
+<header class="app-header">
+    <NavLink class="app-name" href="/" Match="NavLinkMatch.All">DualView</NavLink>
+
+    <button type="button" class="btn btn-outline-secondary btn-sm menu-toggle" aria-label="Menu"
+            aria-expanded="@(linksOpen ? "true" : "false")" aria-controls="app-links"
+            @onclick="() => linksOpen = !linksOpen">
+        ☰
+    </button>
+
+    <nav id="app-links" class="app-links @(linksOpen ? "app-links-open" : null)" aria-label="Main">
+        <NavLink class="app-link" href="/" Match="NavLinkMatch.All">Collections</NavLink>
+        <NavLink class="app-link" href="/import">Import</NavLink>
+        <NavLink class="app-link" href="/upload">Upload</NavLink>
+        <NavLink class="app-link" href="/tags">Tags</NavLink>
+        <NavLink class="app-link" href="/settings">Settings</NavLink>
+        <NavLink class="app-link" href="/maintenance">Maintenance</NavLink>
+        <NavLink class="app-link" href="/deleted">Restore Deleted</NavLink>
+        <NavLink class="app-link" href="/about">About</NavLink>
+    </nav>
+
+    <div class="app-status">
+        <span class="connection @(connected ? "connection-ok" : null)" role="status"
+              title="@(connected ? "Connected to backend" : "Disconnected from backend")">
+            <span class="connection-dot" aria-hidden="true"></span>
+            <span class="connection-text">@(connected ? "Connected" : "Disconnected")</span>
+        </span>
+        @if (LoginState.Status is { LoggedIn: true })
+        {
+            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="LogOut">Log out</button>
+        }
+        <ThemeButton/>
+    </div>
+</header>
+
+@code {
+    private bool connected;
+    private bool linksOpen;
+
+    public void Dispose()
+    {
+        SignalR.OnConnectionStatusChanged -= OnConnectionStatusChanged;
+        LoginState.OnChanged -= OnLoginChanged;
+        Navigation.LocationChanged -= OnLocationChanged;
+    }
+
+    protected override void OnInitialized()
+    {
+        SignalR.OnConnectionStatusChanged += OnConnectionStatusChanged;
+        LoginState.OnChanged += OnLoginChanged;
+        Navigation.LocationChanged += OnLocationChanged;
+        connected = SignalR.IsConnected;
+    }
+
+    private async Task LogOut()
+    {
+        try
+        {
+            await LoginService.LogoutAsync();
+        }
+        catch (Exception e)
+        {
+            Dialogs.ShowError("Failed to log out", e);
+        }
+    }
+
+    private void OnConnectionStatusChanged(bool isConnected)
+    {
+        _ = InvokeAsync(() =>
+        {
+            connected = isConnected;
+            StateHasChanged();
+        });
+    }
+
+    private void OnLoginChanged()
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        linksOpen = false;
+        _ = InvokeAsync(StateHasChanged);
+    }
+}

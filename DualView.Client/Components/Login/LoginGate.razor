@@ -1,0 +1,107 @@
+@* Shows the app only when the server can be used, otherwise shows the login. The address is not changed so the user
+   continues from the same place after logging in. *@
+@implements IDisposable
+@inject LoginState LoginState
+@inject LoginService LoginService
+@inject SignalRService SignalR
+
+@if (LoginState.Status is { HasAccess: true })
+{
+    @ChildContent
+}
+else if (LoginState.Status != null)
+{
+    <LoginScreen/>
+}
+else if (connectionError != null)
+{
+    <main class="container py-5 text-center">
+        <h1 class="h4">Could not connect to the server</h1>
+        <p class="text-secondary">@connectionError</p>
+        <button type="button" class="btn btn-primary" @onclick="LoadStatus">Retry</button>
+    </main>
+}
+else
+{
+    <main class="container py-5 text-center">
+        <LoadingSpinner/>
+    </main>
+}
+
+@code {
+    private string? connectionError;
+    private bool hadAccess;
+
+    [Parameter]
+    [EditorRequired]
+    public required RenderFragment ChildContent { get; set; }
+
+    public void Dispose()
+    {
+        LoginState.OnChanged -= OnLoginChanged;
+        SignalR.OnConnectionStatusChanged -= OnConnectionStatusChanged;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        LoginState.OnChanged += OnLoginChanged;
+        SignalR.OnConnectionStatusChanged += OnConnectionStatusChanged;
+        await LoadStatus();
+    }
+
+    private async Task LoadStatus()
+    {
+        connectionError = null;
+
+        try
+        {
+            await LoginService.RefreshStatusAsync();
+        }
+        catch (Exception e)
+        {
+            connectionError = e.Message;
+        }
+    }
+
+    private void OnLoginChanged()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            StateHasChanged();
+
+            var hasAccess = LoginState.Status is { HasAccess: true };
+            if (hasAccess == hadAccess)
+                return;
+
+            hadAccess = hasAccess;
+
+            if (hasAccess)
+            {
+                await SignalR.StartConnectionAsync();
+            }
+            else
+            {
+                await SignalR.StopConnectionAsync();
+            }
+        });
+    }
+
+    private void OnConnectionStatusChanged(bool connected)
+    {
+        if (connected || !hadAccess)
+            return;
+
+        // The server closes the connection when the login is no longer valid
+        _ = InvokeAsync(async () =>
+        {
+            try
+            {
+                await LoginService.RefreshStatusAsync();
+            }
+            catch (HttpRequestException)
+            {
+                // The whole server is unavailable, the connection status is already shown in the header
+            }
+        });
+    }
+}

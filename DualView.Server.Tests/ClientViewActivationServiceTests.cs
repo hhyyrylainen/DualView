@@ -180,6 +180,7 @@ public class ClientViewActivationServiceTests
         public string? DatabaseFilePath => null;
         public string? LegacyDatabaseFilePath => null;
         public string? LegacyCollectionRootPath => null;
+        public bool AlwaysRequireLogin => false;
     }
 
     public class HubClientProxy : DispatchProxy

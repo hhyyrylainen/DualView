@@ -8,3 +8,8 @@
 img.thumbnail:not([src]) {
     visibility: hidden;
 }
+
+/* The icon is black */
+[data-bs-theme=dark] .folder-icon {
+    filter: invert(1);
+}

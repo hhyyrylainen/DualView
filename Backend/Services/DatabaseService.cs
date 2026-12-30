@@ -85,6 +85,38 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
         return await dbContext.AppSettings.FindAsync(1) ?? throw new InvalidOperationException("Settings not found");
     }
 
+    public async Task<WebLogin?> GetWebLoginAsync()
+    {
+        return await dbContext.WebLogins.AsNoTracking().FirstOrDefaultAsync(l => l.Id == WebLogin.SingletonId);
+    }
+
+    public async Task SetWebLoginAsync(string? passwordHash, string securityStamp)
+    {
+        var existing = await dbContext.WebLogins.FirstOrDefaultAsync(l => l.Id == WebLogin.SingletonId);
+
+        if (passwordHash == null)
+        {
+            if (existing != null)
+                dbContext.WebLogins.Remove(existing);
+        }
+        else if (existing != null)
+        {
+            existing.PasswordHash = passwordHash;
+            existing.SecurityStamp = securityStamp;
+            existing.UpdatedAt = DateTime.UtcNow;
+        }
+        else
+        {
+            dbContext.WebLogins.Add(new WebLogin
+            {
+                PasswordHash = passwordHash,
+                SecurityStamp = securityStamp,
+            });
+        }
+
+        await dbContext.SaveChangesAsync();
+    }
+
     /// <summary>
     ///   Save all changes to the database for modified entities.
     /// </summary>

@@ -1,0 +1,54 @@
+@implements IAsyncDisposable
+@inject ScriptLoader Scripts
+
+<dialog class="app-dialog @(Dialog.Size == DialogSize.Large ? "app-dialog-large" : null)" @ref="element"
+        aria-labelledby="@titleId">
+    <div class="app-dialog-content">
+        <header class="app-dialog-header">
+            <h2 class="app-dialog-title" id="@titleId">@Dialog.Title</h2>
+            <button type="button" class="btn-close" aria-label="Close" @onclick="Cancel"></button>
+        </header>
+        <div class="app-dialog-body">
+            <CascadingValue Value="Dialog" IsFixed="true">
+                <DynamicComponent Type="Dialog.ComponentType" Parameters="Dialog.Parameters"/>
+            </CascadingValue>
+        </div>
+    </div>
+</dialog>
+
+@code {
+    private readonly string titleId = $"dialog-{Guid.NewGuid():N}";
+
+    private ElementReference element;
+    private ScriptModule? module;
+    private DotNetObjectReference<DialogFrame>? self;
+
+    [Parameter]
+    [EditorRequired]
+    public required DialogReference Dialog { get; set; }
+
+    [JSInvokable]
+    public void Cancel()
+    {
+        if (Dialog.CanBeCanceled)
+            Dialog.Close();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        self?.Dispose();
+
+        if (module != null)
+            await module.DisposeAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        self = DotNetObjectReference.Create(this);
+        module = Scripts.Get("./Components/Dialogs/DialogFrame.razor.js");
+        await module.InvokeVoidAsync("open", element, self);
+    }
+}

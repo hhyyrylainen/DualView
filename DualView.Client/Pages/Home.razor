@@ -30,7 +30,7 @@
         </div>
     }
 
-    <main class="items @(loading ? "items-loading" : null)">
+    <div class="items @(loading ? "items-loading" : null)">
         @if (items != null)
         {
             <MediaGrid Items="items" GetItemUrl="GetItemUrl"/>
@@ -46,21 +46,11 @@
                 <LoadingSpinner/>
             </div>
         }
-    </main>
+    </div>
 
     <footer class="bottom-bar">
-        <span>@(connected ? "Connected to backend" : "Disconnected from backend")</span>
-
-        <div class="pagination-controls">
-            <button type="button" class="btn btn-outline-secondary btn-sm" aria-label="Previous page"
-                    disabled="@(CurrentPage <= 1)" @onclick="() => GoToPage(CurrentPage - 1)">
-                &lt;
-            </button>
-            <span>@CurrentPage / @totalPages</span>
-            <button type="button" class="btn btn-outline-secondary btn-sm" aria-label="Next page"
-                    disabled="@(CurrentPage >= totalPages)" @onclick="() => GoToPage(CurrentPage + 1)">
-                &gt;
-            </button>
+        <div class="ms-auto">
+            <PaginationBar Page="CurrentPage" TotalPages="totalPages" OnPageSelected="GoToPage"/>
         </div>
     </footer>
 </div>
@@ -76,7 +66,6 @@
     private long? currentFolderId;
     private int totalPages = 1;
     private bool loading = true;
-    private bool connected;
     private bool disposed;
 
     private (string Path, long? CollectionId, int Page)? loadedLocation;
@@ -105,32 +94,19 @@
     {
         disposed = true;
 
-        SignalRService.OnConnectionStatusChanged -= OnConnectionStatusChanged;
         SignalRService.OnMediaFoldersUpdated -= OnMediaFoldersUpdated;
         SignalRService.OnMediaFolderContentsUpdated -= OnMediaFolderContentsUpdated;
     }
 
     protected override void OnInitialized()
     {
-        // Data is only loaded in the browser as otherwise it would be fetched twice due to prerendering
-        if (!RendererInfo.IsInteractive)
-            return;
-
-        SignalRService.OnConnectionStatusChanged += OnConnectionStatusChanged;
         SignalRService.OnMediaFoldersUpdated += OnMediaFoldersUpdated;
         SignalRService.OnMediaFolderContentsUpdated += OnMediaFolderContentsUpdated;
 
-        connected = SignalRService.IsConnected;
-
-        // This is not waited for to not delay showing the items
-        _ = SignalRService.StartConnectionAsync();
     }
 
     protected override async Task OnParametersSetAsync()
     {
-        if (!RendererInfo.IsInteractive)
-            return;
-
         var location = (CurrentPath, CollectionId, CurrentPage);
 
         if (loadedLocation == location)
@@ -251,15 +227,6 @@
     private void GoToPage(int page)
     {
         Navigation.NavigateTo(GetLocationUrl(CurrentPath, CollectionId, page));
-    }
-
-    private void OnConnectionStatusChanged(bool isConnected)
-    {
-        _ = InvokeAsync(() =>
-        {
-            connected = isConnected;
-            StateHasChanged();
-        });
     }
 
     private void OnMediaFoldersUpdated()

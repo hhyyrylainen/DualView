@@ -26,7 +26,7 @@
 }
 
 .media-link:hover {
-    background-color: #e4eefa;
+    background-color: var(--bs-secondary-bg);
 }
 
 .media-preview {

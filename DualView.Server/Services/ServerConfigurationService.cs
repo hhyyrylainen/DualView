@@ -14,6 +14,7 @@ public class ServerConfigurationService : IServerConfigurationService
     public string? DatabaseFilePath { get; }
     public string? LegacyDatabaseFilePath { get; }
     public string? LegacyCollectionRootPath { get; }
+    public bool AlwaysRequireLogin { get; }
 
     public ServerConfigurationService(ILogger logger, IDataFolderService dataFolderService)
     {
@@ -69,6 +70,8 @@ public class ServerConfigurationService : IServerConfigurationService
 
         if (!string.IsNullOrEmpty(tempConfig.LegacyCollectionRoot))
             LegacyCollectionRootPath = tempConfig.LegacyCollectionRoot;
+
+        AlwaysRequireLogin = tempConfig.AlwaysRequireLogin;
     }
 
     private class ConfigFileFormat
@@ -88,5 +91,10 @@ public class ServerConfigurationService : IServerConfigurationService
         ///   Also needed when importing a legacy DualView++ database.
         /// </summary>
         public string? LegacyCollectionRoot { get; set; }
+
+        /// <summary>
+        ///   Needed if there is a reverse proxy on the same computer that doesn't add forwarding headers.
+        /// </summary>
+        public bool AlwaysRequireLogin { get; set; }
     }
 }

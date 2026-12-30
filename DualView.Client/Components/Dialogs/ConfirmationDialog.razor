@@ -1,0 +1,23 @@
+<p class="dialog-message">@Question</p>
+
+@* The safe option has the initial focus so that accidentally pressing enter doesn't do anything dangerous *@
+<div class="dialog-buttons">
+    <button type="button" class="btn btn-primary" @onclick="() => Dialog.Close(true)">Yes</button>
+    <button type="button" class="btn btn-outline-secondary" autofocus @onclick="() => Dialog.Close(false)">No</button>
+    @if (AllowCancel)
+    {
+        <button type="button" class="btn btn-outline-secondary" @onclick="() => Dialog.Close()">Cancel</button>
+    }
+</div>
+
+@code {
+    [CascadingParameter]
+    public required DialogReference Dialog { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required string Question { get; set; }
+
+    [Parameter]
+    public bool AllowCancel { get; set; }
+}

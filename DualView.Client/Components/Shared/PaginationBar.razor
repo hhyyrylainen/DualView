@@ -1,0 +1,50 @@
+<nav class="pagination-bar" aria-label="Pages">
+    @if (ShowFirstAndLast)
+    {
+        <button type="button" class="btn btn-outline-secondary btn-sm" aria-label="First page"
+                disabled="@(Page <= 1)" @onclick="() => OnPageSelected.InvokeAsync(1)">
+            |&lt;
+        </button>
+    }
+    <button type="button" class="btn btn-outline-secondary btn-sm" aria-label="Previous page"
+            disabled="@(Page <= 1)" @onclick="() => OnPageSelected.InvokeAsync(Page - 1)">
+        &lt;
+    </button>
+    <span class="page-status">@Page / @TotalPages</span>
+    <button type="button" class="btn btn-outline-secondary btn-sm" aria-label="Next page"
+            disabled="@(Page >= TotalPages)" @onclick="() => OnPageSelected.InvokeAsync(Page + 1)">
+        &gt;
+    </button>
+    @if (ShowFirstAndLast)
+    {
+        <button type="button" class="btn btn-outline-secondary btn-sm" aria-label="Last page"
+                disabled="@(Page >= TotalPages)" @onclick="() => OnPageSelected.InvokeAsync(TotalPages)">
+            &gt;|
+        </button>
+    }
+</nav>
+
+@code {
+    /// <summary>
+    ///   The current page, starting from 1
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public int Page { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public int TotalPages { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public EventCallback<int> OnPageSelected { get; set; }
+
+    [Parameter]
+    public bool ShowFirstAndLast { get; set; }
+
+    public static int CalculateTotalPages(int items, int pageSize)
+    {
+        return Math.Max(1, (int)Math.Ceiling(items / (double)pageSize));
+    }
+}

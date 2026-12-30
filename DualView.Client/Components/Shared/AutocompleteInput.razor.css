@@ -1,0 +1,18 @@
+.autocomplete {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+}
+
+.suggestions {
+    display: block;
+    width: 100%;
+    max-height: 16rem;
+    overflow-y: auto;
+}
+
+.suggestions .dropdown-item {
+    cursor: pointer;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}

@@ -17,6 +17,9 @@ public abstract class SignalRServiceBase : ISignalRService
 
     public event Action<long>? OnMediaUpdated;
 
+    public event Action<long>? OnCollectionUpdated;
+    public event Action<long>? OnCollectionContentsUpdated;
+
     public event Action<long?>? OnUploadSectionActiveChanged;
     public event Action? OnUploadSectionsUpdated;
     public event Action<long>? OnUploadSectionUpdated;
@@ -33,6 +36,8 @@ public abstract class SignalRServiceBase : ISignalRService
 
     public abstract event Action<bool>? OnConnectionStatusChanged;
 
+    public event Action? OnConnectionRestored;
+
     protected readonly ILogger Logger;
 
     protected SignalRServiceBase(ILogger logger)
@@ -43,6 +48,11 @@ public abstract class SignalRServiceBase : ISignalRService
     public abstract bool IsConnected { get; }
 
     public abstract Task StartConnectionAsync();
+
+    protected void NotifyConnectionRestored()
+    {
+        OnConnectionRestored?.Invoke();
+    }
 
     protected void RegisterBaseListeners(HubConnection hubConnection)
     {
@@ -68,6 +78,18 @@ public abstract class SignalRServiceBase : ISignalRService
         {
             Logger.LogInformation("Received media update");
             OnMediaUpdated?.Invoke(id);
+        });
+
+        hubConnection.On(nameof(IDataHub.CollectionUpdated), (long id) =>
+        {
+            Logger.LogInformation("Received collection update");
+            OnCollectionUpdated?.Invoke(id);
+        });
+
+        hubConnection.On(nameof(IDataHub.CollectionContentsUpdated), (long id) =>
+        {
+            Logger.LogInformation("Received collection contents update");
+            OnCollectionContentsUpdated?.Invoke(id);
         });
 
         hubConnection.On(nameof(IDataHub.OperationStatusUpdated),

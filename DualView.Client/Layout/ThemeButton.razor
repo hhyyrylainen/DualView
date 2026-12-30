@@ -1,0 +1,56 @@
+@inject ScriptLoader Scripts
+@implements IAsyncDisposable
+
+<MenuButton Text="@($"{GetIcon(choice)}")" Title="@($"Theme: {GetName(choice)}")">
+    @foreach (var option in Options)
+    {
+        <MenuItem Checked="option == choice" OnClick="() => SetChoice(option)">@GetIcon(option) @GetName(option)</MenuItem>
+    }
+</MenuButton>
+
+@code {
+    private const string Automatic = "auto";
+    private static readonly string[] Options = [Automatic, "light", "dark"];
+
+    private string choice = Automatic;
+    private ScriptModule? module;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (module != null)
+            await module.DisposeAsync();
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        module = Scripts.Get("./Layout/ThemeButton.razor.js");
+        choice = await module.InvokeAsync<string>("getChoice") ?? Automatic;
+    }
+
+    private static string GetName(string option)
+    {
+        return option switch
+        {
+            "light" => "Light",
+            "dark" => "Dark",
+            _ => "Automatic",
+        };
+    }
+
+    private static string GetIcon(string option)
+    {
+        // The variation selector prevents these from being shown as colourful emojis
+        return option switch
+        {
+            "light" => "☀\uFE0E",
+            "dark" => "☾\uFE0E",
+            _ => "◐\uFE0E",
+        };
+    }
+
+    private async Task SetChoice(string newChoice)
+    {
+        choice = newChoice;
+        await module!.InvokeVoidAsync("setChoice", newChoice);
+    }
+}

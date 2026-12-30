@@ -1,6 +1,5 @@
 @implements IAsyncDisposable
-@inject IJSRuntime JavaScript
-@inject ILogger<MediaGrid> Logger
+@inject ScriptLoader Scripts
 
 <div class="media-grid" @ref="container">
     @foreach (var item in Items)
@@ -24,10 +23,9 @@
 
 @code {
     private ElementReference container;
-    private IJSObjectReference? module;
-    private IJSObjectReference? loader;
+    private ScriptModule? module;
+    private ScriptModule? loader;
     private IReadOnlyList<ConfiguredMediaInfo>? positionedItems;
-    private bool disposed;
 
     [Parameter]
     [EditorRequired]
@@ -42,52 +40,28 @@
 
     public async ValueTask DisposeAsync()
     {
-        disposed = true;
-
-        try
+        if (loader != null)
         {
-            if (loader != null)
-            {
-                await loader.InvokeVoidAsync("dispose");
-                await loader.DisposeAsync();
-            }
+            await loader.InvokeVoidAsync("dispose");
+            await loader.DisposeAsync();
+        }
 
-            if (module != null)
-                await module.DisposeAsync();
-        }
-        catch (JSDisconnectedException)
-        {
-            // Page is already gone, so there is nothing to clean up
-        }
+        if (module != null)
+            await module.DisposeAsync();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        try
+        if (firstRender)
         {
-            if (firstRender)
-            {
-                module = await JavaScript.InvokeAsync<IJSObjectReference>("import",
-                    "./Components/Shared/MediaGrid.razor.js");
-
-                if (disposed)
-                {
-                    await module.DisposeAsync();
-                    return;
-                }
-
-                loader = await module.InvokeAsync<IJSObjectReference>("createLoader", container);
-            }
-
-            if (loader != null && !ReferenceEquals(positionedItems, Items))
-            {
-                positionedItems = Items;
-                await loader.InvokeVoidAsync("onItemsShown");
-            }
+            module = Scripts.Get("./Components/Shared/MediaGrid.razor.js");
+            loader = module.GetObject("createLoader", container);
         }
-        catch (JSException e)
+
+        if (!ReferenceEquals(positionedItems, Items))
         {
-            Logger.LogError(e, "Thumbnail loading script failed");
+            positionedItems = Items;
+            await loader!.InvokeVoidAsync("onItemsShown");
         }
     }
 }

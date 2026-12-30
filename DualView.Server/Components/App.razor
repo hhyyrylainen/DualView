@@ -1,22 +1,43 @@
-﻿<!DOCTYPE html>
-<html lang="en">
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="@Theme">
 
 <head>
     <meta charset="utf-8"/>
     <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
     <base href="/"/>
+    <script src="@Assets["js/app.js"]"></script>
     <ResourcePreloader/>
     <link rel="stylesheet" href="@Assets["lib/bootstrap/dist/css/bootstrap.min.css"]"/>
     <link rel="stylesheet" href="@Assets["app.css"]"/>
     <link rel="stylesheet" href="@Assets["DualView.Server.styles.css"]"/>
     <ImportMap/>
     <link rel="icon" type="image/png" href="favicon.png"/>
-    <HeadOutlet @rendermode="InteractiveWebAssembly"/>
+    <HeadOutlet @rendermode="ClientOnly"/>
 </head>
 
 <body>
-<Routes @rendermode="InteractiveWebAssembly"/>
+<Routes @rendermode="ClientOnly"/>
 <script src="@Assets["_framework/blazor.web.js"]"></script>
 </body>
 
 </html>
+
+@code {
+    /// <summary>
+    ///   There is no prerendering, so this page never has any data and can be sent even without a login
+    /// </summary>
+    private static readonly InteractiveWebAssemblyRenderMode ClientOnly = new(prerender: false);
+
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    /// <summary>
+    ///   The theme the user has selected for this browser, if any. Otherwise app.js sets this based on the system.
+    /// </summary>
+    private string? Theme => HttpContext?.Request.Cookies["theme"] switch
+    {
+        "light" => "light",
+        "dark" => "dark",
+        _ => null,
+    };
+}

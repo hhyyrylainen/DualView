@@ -1,0 +1,56 @@
+@* An action in a Menu. With Href this is a real link that can also be opened in a new tab. *@
+
+@if (Href != null && !Disabled)
+{
+    <a class="dropdown-item" role="menuitem" href="@Href" download="@Download" title="@Title">@ChildContent</a>
+}
+else if (Checked != null)
+{
+    <button type="button" class="dropdown-item" role="menuitemcheckbox" aria-checked="@(Checked.Value ? "true" : "false")"
+            disabled="@Disabled" title="@Title" @onclick="OnClick">
+        <span class="menu-check" aria-hidden="true">@(Checked.Value ? "✓" : null)</span>@ChildContent
+    </button>
+}
+else
+{
+    <button type="button" class="dropdown-item @(Dangerous ? "text-danger" : null)" role="menuitem"
+            disabled="@Disabled" title="@Title" @onclick="OnClick">
+        @ChildContent
+    </button>
+}
+
+@code {
+    [Parameter]
+    public EventCallback OnClick { get; set; }
+
+    [Parameter]
+    public string? Href { get; set; }
+
+    /// <summary>
+    ///   File name if the link should be downloaded instead of opened
+    /// </summary>
+    [Parameter]
+    public string? Download { get; set; }
+
+    [Parameter]
+    public string? Title { get; set; }
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    /// <summary>
+    ///   Makes the text red
+    /// </summary>
+    [Parameter]
+    public bool Dangerous { get; set; }
+
+    /// <summary>
+    ///   Set for options that can be toggled
+    /// </summary>
+    [Parameter]
+    public bool? Checked { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required RenderFragment ChildContent { get; set; }
+}

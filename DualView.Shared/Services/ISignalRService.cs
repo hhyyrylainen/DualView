@@ -13,6 +13,9 @@ public interface ISignalRService
 
     public event Action<long>? OnMediaUpdated;
 
+    public event Action<long>? OnCollectionUpdated;
+    public event Action<long>? OnCollectionContentsUpdated;
+
     public event Action<OperationStatusUpdate>? OnBackgroundOperationStatusUpdate;
 
     public event Action<long?>? OnUploadSectionActiveChanged;
@@ -29,6 +32,12 @@ public interface ISignalRService
 
     // True = Connected, False = Disconnected
     public event Action<bool>? OnConnectionStatusChanged;
+
+    /// <summary>
+    ///   Triggered when the connection works again after a problem. Any number of updates may have been missed so
+    ///   already loaded data should be refreshed.
+    /// </summary>
+    public event Action? OnConnectionRestored;
 
     public bool IsConnected { get; }
 

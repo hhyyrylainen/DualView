@@ -1,5 +1,5 @@
 .browser {
-    height: 100dvh;
+    height: 100%;
     display: flex;
     flex-direction: column;
 }
@@ -44,7 +44,7 @@
     justify-content: space-between;
     gap: 0.5rem;
     padding: 0.4rem 0.6rem;
-    background-color: #f0f0f0;
+    background-color: var(--bs-tertiary-bg);
 }
 
 .pagination-controls {

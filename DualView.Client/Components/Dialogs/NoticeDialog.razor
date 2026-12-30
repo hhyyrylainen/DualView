@@ -1,0 +1,14 @@
+<p class="dialog-message">@Message</p>
+
+<div class="dialog-buttons">
+    <button type="button" class="btn btn-primary" autofocus @onclick="() => Dialog.Close()">OK</button>
+</div>
+
+@code {
+    [CascadingParameter]
+    public required DialogReference Dialog { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required string Message { get; set; }
+}

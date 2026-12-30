@@ -1,0 +1,123 @@
+@* Used for both general text input and renaming *@
+
+<form @onsubmit="Accept">
+    @if (!string.IsNullOrEmpty(Explanation))
+    {
+        <label class="dialog-message" for="@inputId">@Explanation</label>
+    }
+
+    <input id="@inputId" class="form-control @(error != null ? "is-invalid" : null)" autocomplete="off" autofocus
+           placeholder="@Placeholder" aria-label="@(Explanation ?? Placeholder)" value="@text" @oninput="OnInput"/>
+
+    <p class="text-danger mt-1 mb-0" role="alert">@error</p>
+
+    <div class="dialog-buttons mt-3">
+        <button type="submit" class="btn btn-primary" disabled="@(applying || !valid)">@AcceptText</button>
+        <button type="button" class="btn btn-outline-secondary" disabled="@applying" @onclick="() => Dialog.Close()">
+            Cancel
+        </button>
+    </div>
+</form>
+
+@code {
+    private readonly string inputId = $"input-{Guid.NewGuid():N}";
+
+    private string text = string.Empty;
+    private string? error;
+    private bool valid = true;
+    private bool applying;
+    private int validationVersion;
+
+    [CascadingParameter]
+    public required DialogReference Dialog { get; set; }
+
+    [Parameter]
+    public string? Explanation { get; set; }
+
+    [Parameter]
+    public string? InitialValue { get; set; }
+
+    [Parameter]
+    public string? Placeholder { get; set; }
+
+    [Parameter]
+    public string AcceptText { get; set; } = "OK";
+
+    /// <summary>
+    ///   Checks the text after each change, returns a message if it can't be used
+    /// </summary>
+    [Parameter]
+    public Func<string, Task<string?>>? Validate { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required Func<string, Task<string?>> OnAccept { get; set; }
+
+    protected override void OnInitialized()
+    {
+        text = InitialValue ?? string.Empty;
+    }
+
+    private async Task OnInput(ChangeEventArgs e)
+    {
+        text = e.Value as string ?? string.Empty;
+        error = null;
+        await ValidateText();
+    }
+
+    private async Task ValidateText()
+    {
+        var version = ++validationVersion;
+
+        if (Validate == null)
+            return;
+
+        string? result;
+        try
+        {
+            result = await Validate(text);
+        }
+        catch (Exception e)
+        {
+            result = e.Message;
+        }
+
+        // Another change may have happened while waiting
+        if (version != validationVersion)
+            return;
+
+        error = result;
+        valid = result == null;
+    }
+
+    private async Task Accept()
+    {
+        if (applying)
+            return;
+
+        applying = true;
+        Dialog.CanBeCanceled = false;
+
+        try
+        {
+            await ValidateText();
+
+            if (!valid)
+                return;
+
+            error = await OnAccept(text);
+
+            if (error == null)
+                Dialog.Close(text);
+        }
+        catch (Exception e)
+        {
+            error = e.Message;
+        }
+        finally
+        {
+            applying = false;
+            Dialog.CanBeCanceled = true;
+        }
+    }
+}
