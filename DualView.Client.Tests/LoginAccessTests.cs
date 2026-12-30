@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using DualView.Shared.Requests;
 using DualView.Shared.Responses;
+using Microsoft.AspNetCore.SignalR.Client;
 
 namespace DualView.Client.Tests;
 
@@ -52,6 +53,23 @@ public class LoginAccessTests : LoginTestBase
         // The password must not be available anywhere
         var settings = await client.GetStringAsync("/api/v1/Settings");
         Assert.That(settings, Does.Not.Contain("assword"));
+    }
+
+    [Test]
+    public async Task DesktopAppDoesNotNeedLogin()
+    {
+        // Same connections as in the desktop app
+        await using var runner = new HubConnectionBuilder().WithUrl(new Uri(new Uri(Server.BaseUrl), "/hubs/runner"))
+            .Build();
+        await using var realtime = new HubConnectionBuilder()
+            .WithUrl(new Uri(new Uri(Server.BaseUrl), "/hubs/realtime")).Build();
+        await runner.StartAsync();
+        await realtime.StartAsync();
+
+        var folder = await Server.Database.CreateMediaFolder("From desktop", 1);
+        Assert.That(folder, Is.GreaterThan(0));
+        Assert.That(runner.State, Is.EqualTo(HubConnectionState.Connected));
+        Assert.That(realtime.State, Is.EqualTo(HubConnectionState.Connected));
     }
 
     [Test]

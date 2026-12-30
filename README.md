@@ -56,3 +56,63 @@ line arguments. The server must run in an environment that can access your deskt
 session. On Linux, the GUI starts in a separate group when `/usr/bin/setsid` is
 available. Leaving the setting unset disables launching; existing clients still
 receive activation requests.
+
+## Using the web app
+
+Open <http://localhost:7362> on the computer running the server. The desktop app and the web app can be used at the same
+time. See [DualView.Client/README.md](DualView.Client/README.md) for development.
+
+### Using it from other devices
+
+The server only listens to connections from its own computer by default, and those don't need a login. All other
+connections need a password:
+
+1. Open the settings of the web app **on the computer running the server** and set a web login password. Until this is
+   done, all requests from other devices are rejected. Changing or removing the password logs out all devices.
+2. Make the server available to other devices with a reverse proxy that uses HTTPS. A plain HTTP connection sends the
+   password and the images without encryption, so only use one inside a VPN that you trust.
+
+For example, with [Caddy](https://caddyserver.com):
+
+```
+dualview.example.com {
+    reverse_proxy localhost:7362
+}
+```
+
+The proxy **must add an `X-Forwarded-For`, `X-Forwarded-Proto`, `Forwarded`, `X-Real-IP` or `Via` header**, as the
+server uses them to notice that a request isn't really from its own computer. Without them **everyone who can connect to
+the proxy has access without a password**. Caddy adds them by default, but nginx needs to be configured to do it:
+
+```
+location / {
+    proxy_pass http://localhost:7362;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    client_max_body_size 50m;
+}
+```
+
+Check that the login works by opening the address in a private window: it has to ask for the password.
+
+If the proxy can't add these headers, require a login from everyone in `server-config.yaml`:
+
+```yaml
+AlwaysRequireLogin: true
+```
+
+The desktop app can't connect while this is on, as it doesn't support the login. The password also can't be changed, so
+set it before turning this on.
+
+To connect without a proxy, for example through a VPN, set the address that the server listens to in the same file. Don't
+open this port to the internet.
+
+```yaml
+ListenUrl: http://0.0.0.0:7362
+```
+
+If the password is forgotten, set a new one on the computer running the server.
