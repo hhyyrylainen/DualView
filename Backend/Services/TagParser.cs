@@ -75,6 +75,33 @@ public class TagParser : ITagParser
         return null;
     }
 
+    public async Task<Dictionary<string, AppliedTag>> ParseTagsBatchAsync(IReadOnlyCollection<string> tagStrings,
+        bool tryUnderscoreAsSpace = false)
+    {
+        var results = new Dictionary<string, AppliedTag>(StringComparer.OrdinalIgnoreCase);
+        if (tagStrings.Count == 0)
+            return results;
+
+        var lookup = await databaseService.GetTagParseLookupDataAsync();
+        var cache = new Dictionary<string, AppliedTag?>(StringComparer.Ordinal);
+        var activeStrings = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var rawTag in tagStrings)
+        {
+            if (string.IsNullOrWhiteSpace(rawTag) || results.ContainsKey(rawTag))
+                continue;
+
+            var parsed = ParseTagFromLookup(rawTag, lookup, cache, activeStrings);
+            if (parsed == null && tryUnderscoreAsSpace && rawTag.Contains('_'))
+                parsed = ParseTagFromLookup(rawTag.Replace('_', ' '), lookup, cache, activeStrings);
+
+            if (parsed != null)
+                results[rawTag] = CloneAppliedTag(parsed);
+        }
+
+        return results;
+    }
+
     public async Task<Tag?> FindTag(string name)
     {
         return await databaseService.GetTagByNameOrAliasAsync(name);
