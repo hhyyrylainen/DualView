@@ -180,9 +180,16 @@ public class MediaController : Controller
         // Access the stream from the uploaded file
         await using var stream = file.OpenReadStream();
 
-        var media = await mediaImportHandler.ImportMedia(normalizedFileName, stream, sectionName, sourcePath);
-
-        return media.GetDTO();
+        try
+        {
+            var media = await mediaImportHandler.ImportMedia(normalizedFileName, stream, sectionName, sourcePath);
+            return media.GetDTO();
+        }
+        catch (MagickException e)
+        {
+            logger.LogWarning(e, "Uploaded file is not a readable image");
+            return BadRequest("The file is broken or its format is not supported");
+        }
     }
 
     [HttpPost("appliedTag/bulk")]

@@ -65,11 +65,8 @@ public abstract class CollectionPageBase : LiveComponentBase
     /// <returns>False if the user wants to stay on this page</returns>
     protected async Task<bool> ConfirmLeavingAsync(LocationChangingContext context, bool hasUnsavedChanges)
     {
-        if (!hasUnsavedChanges || GetAddressWithoutFragment(context.TargetLocation) ==
-            GetAddressWithoutFragment(Navigation.Uri))
-        {
+        if (!hasUnsavedChanges || IsCurrentPage(context.TargetLocation))
             return true;
-        }
 
         if (await ConfirmDiscardingOrderAsync())
             return true;
@@ -82,11 +79,6 @@ public abstract class CollectionPageBase : LiveComponentBase
     {
         return await Dialogs.ShowConfirmation("Discard unsaved order?",
             "The new order of the images has not been saved. Discard it?", true) == true;
-    }
-
-    private string GetAddressWithoutFragment(string address)
-    {
-        return Navigation.ToAbsoluteUri(address).GetLeftPart(UriPartial.Query);
     }
 
     private void OnCollectionChanged(long id)

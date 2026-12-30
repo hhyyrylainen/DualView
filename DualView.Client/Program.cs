@@ -14,6 +14,9 @@ builder.Services.AddScoped(services => new HttpClient(new LoginRequiredHandler(
     services.GetRequiredService<LoginState>()))
 {
     BaseAddress = new Uri(builder.HostEnvironment.BaseAddress),
+
+    // Uploading large files with a slow connection takes longer than the default
+    Timeout = TimeSpan.FromMinutes(15),
 });
 builder.Services.AddScoped<LoginService>();
 builder.Services.AddScoped<IClientDatabaseService, WebDatabaseProxy>();

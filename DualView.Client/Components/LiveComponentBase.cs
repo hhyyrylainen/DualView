@@ -113,6 +113,15 @@ public abstract class LiveComponentBase : ComponentBase, IDisposable
     }
 
     /// <summary>
+    ///   Checks if an address is the current page, for deciding whether to ask about losing unsaved changes. Opening and
+    ///   closing the viewer only changes the end of the address.
+    /// </summary>
+    protected bool IsCurrentPage(string address)
+    {
+        return GetAddressWithoutFragment(address) == GetAddressWithoutFragment(Navigation.Uri);
+    }
+
+    /// <summary>
     ///   Runs an action that is not a response to an event of this component, for example in a SignalR event handler.
     ///   Can be called from anywhere. Updates the component afterward.
     /// </summary>
@@ -128,6 +137,11 @@ public abstract class LiveComponentBase : ComponentBase, IDisposable
             if (!Disposed)
                 StateHasChanged();
         });
+    }
+
+    private string GetAddressWithoutFragment(string address)
+    {
+        return Navigation.ToAbsoluteUri(address).GetLeftPart(UriPartial.Query);
     }
 
     private void OnConnectionRestored()

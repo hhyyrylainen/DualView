@@ -335,12 +335,8 @@
 
     private async Task OnLeaving(LocationChangingContext context)
     {
-        // Opening and closing the viewer only changes the end of the address
-        if (!HasUnfinishedFiles || GetAddressWithoutFragment(context.TargetLocation) ==
-            GetAddressWithoutFragment(Navigation.Uri))
-        {
+        if (!HasUnfinishedFiles || IsCurrentPage(context.TargetLocation))
             return;
-        }
 
         var question = uploading
             ? "Files are still being uploaded. Leaving this page stops the upload. Leave anyway?"
@@ -348,11 +344,6 @@
 
         if (await Dialogs.ShowConfirmation("Leave upload?", question) != true)
             context.PreventNavigation();
-    }
-
-    private string GetAddressWithoutFragment(string address)
-    {
-        return Navigation.ToAbsoluteUri(address).GetLeftPart(UriPartial.Query);
     }
 
     private void OnSelectionChanged()
