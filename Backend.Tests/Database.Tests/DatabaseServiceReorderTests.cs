@@ -100,6 +100,35 @@ public class DatabaseServiceReorderTests
     }
 
     [Fact]
+    public async Task ReorderCollection_KeepsOrderOfItemsNotInRequest()
+    {
+        using var context = CreateDbContext();
+        var service = new DatabaseService(logger, context, updateNotifier,
+            appEvents, dataFolderService, mediaProcessingService);
+        var collection = new Collection("Test");
+        await context.Collections.AddAsync(collection, TestContext.Current.CancellationToken);
+
+        for (var i = 0; i < 4; ++i)
+        {
+            collection.Items.Add(new CollectionItem
+            {
+                Collection = collection,
+                MediaFile = new MediaFile($"p{i}", $"h{i}") { Id = (i + 1) * 10 },
+                SequenceNumber = i,
+            });
+        }
+
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        await service.ReorderCollection(collection.Id, [30]);
+
+        var order = await context.Set<CollectionItem>().Where(i => i.CollectionId == collection.Id)
+            .OrderBy(i => i.SequenceNumber).Select(i => i.MediaFileId)
+            .ToListAsync(TestContext.Current.CancellationToken);
+        Assert.Equal([30, 10, 20, 40], order);
+    }
+
+    [Fact]
     public async Task ReorderCollectionPage_ReplacesVisiblePageAtItsOriginalPosition()
     {
         using var context = CreateDbContext();

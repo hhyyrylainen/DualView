@@ -1,4 +1,3 @@
-using System.Text.Json;
 using DualView.Client.Models;
 using DualView.Shared.Models.DTO;
 using Microsoft.AspNetCore.Components;
@@ -48,17 +47,8 @@ public abstract class CollectionPageBase : LiveComponentBase
     /// </summary>
     protected async Task<CollectionDTO?> FindCollectionAsync(long id)
     {
-        try
-        {
-            if (await Database.GetCollectionAsync(id) is { } collection)
-                return collection;
-        }
-        catch (JsonException)
-        {
-            // The server responds with an empty body when there is no such collection
-        }
-
-        return (await Database.GetDeletedCollectionsAsync(MaxDeletedCollections)).FirstOrDefault(c => c.Id == id);
+        return await Database.GetCollectionAsync(id) ??
+            (await Database.GetDeletedCollectionsAsync(MaxDeletedCollections)).FirstOrDefault(c => c.Id == id);
     }
 
     /// <summary>

@@ -22,6 +22,20 @@ public class CollectionTests : WebTestBase
     private ILocator Reverse => Page.GetByLabel("Reverse");
     private ILocator PageStatus => Page.Locator(".page-status");
 
+    [Test]
+    public async Task DeletionElsewhereIsNoticed()
+    {
+        var collection = await Data.CreateCollectionAsync(TestData.UniqueName("Deleted elsewhere"), 1);
+        await OpenCollectionAsync(collection);
+        await WaitForConnectionAsync();
+        var deleted = Page.GetByText("DELETED", new() { Exact = true });
+
+        await Server.Database.DeleteCollectionAsync(collection.Id);
+        await Expect(deleted).ToBeVisibleAsync();
+        await Server.Database.RestoreCollectionAsync(collection.Id);
+        await Expect(deleted).ToHaveCountAsync(0);
+    }
+
     // Search, sort, pages and information
 
     [Test]

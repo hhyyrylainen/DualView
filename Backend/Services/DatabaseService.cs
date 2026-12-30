@@ -533,6 +533,7 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
             throw new ArgumentException("Collection not found");
 
         var itemsByMediaId = collection.Items.ToDictionary(ci => ci.MediaFileId);
+        var originalOrder = collection.Items.OrderBy(ci => ci.SequenceNumber).ToList();
 
         // SQLite enforces the unique (collection, sequence) index during each update,
         // so clear the old positions before assigning the new order.
@@ -556,8 +557,8 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
         }
 
         // Assign sequence numbers to items NOT in the new order (move to end)
-        // Sort remaining by old sequence number to preserve relative order
-        foreach (var item in itemsByMediaId.Values.OrderBy(ci => ci.SequenceNumber))
+        // The old order is used to preserve their relative order
+        foreach (var item in originalOrder.Where(ci => itemsByMediaId.ContainsKey(ci.MediaFileId)))
         {
             item.SequenceNumber = nextSequence++;
         }
@@ -1493,6 +1494,7 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
             await updateNotifier.NotifyMediaFolderContentsUpdated(folder.Id);
         }
 
+        await updateNotifier.NotifyCollectionUpdated(collection.Id);
         logger.LogInformation("Deleted collection '{CollectionName}' ({CollectionId})", collection.Name,
             collection.Id);
     }
@@ -1544,6 +1546,7 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
         foreach (var media in mediaFiles)
             await updateNotifier.NotifyMediaUpdated(media.Id);
 
+        await updateNotifier.NotifyCollectionUpdated(collection.Id);
         logger.LogInformation("Deleted collection '{CollectionName}' ({CollectionId}) and {MediaCount} media files",
             collection.Name, collection.Id, mediaFiles.Count);
 
@@ -1579,6 +1582,7 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
             await updateNotifier.NotifyMediaFolderContentsUpdated(folder.Id);
         }
 
+        await updateNotifier.NotifyCollectionUpdated(collection.Id);
         logger.LogInformation("Restored collection '{CollectionName}' ({CollectionId})", collection.Name,
             collection.Id);
     }

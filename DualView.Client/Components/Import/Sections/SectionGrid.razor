@@ -3,7 +3,8 @@
 
 <MediaGrid Items="Items" Selection="Selection" RangeMode="RangeSelectionMode.Bidirectional" OnOpen="OnOpen"
            DragGroup="import-sections" DragTag="DragTag" OnDrop="OnDrop" ItemWidth="@(Big ? 275 : 110)"
-           ItemHeight="@(Big ? 410 : 193)" Label="Images">
+           ItemHeight="@(Big ? 410 : 193)" Label="Images"
+           ScrollKey="@ScrollKey">
     <AfterItem Context="item">
         @if (Markers.TryGetValue(item.Id, out var marker) && marker.IsGroupEnd)
         {
@@ -38,6 +39,9 @@
 
     [Parameter]
     public object? DragTag { get; set; }
+
+    [Parameter]
+    public string? ScrollKey { get; set; }
 
     [Parameter]
     public EventCallback<MediaItem> OnOpen { get; set; }

@@ -146,6 +146,7 @@ Without a selection, items are links that open with a click. With one, a click s
   based on it. `selection.GetInOrder(items)` gets the IDs in the order they are shown.
 - The grid scrolls by itself and fills its parent, which needs a height. Use `Scrolls="false"` to instead have the grid
   as high as its contents. Then the page scrolls.
+- Give a different `ScrollKey` to each grid if a page has several of them.
 - `ItemWidth` and `ItemHeight` change the size, `ShowNames` hides the names.
 - Dragging works between grids with the same `DragGroup`. The grid never moves anything itself: `OnDrop` is called on the
   receiving grid with a `GridDrop`. For moving within a grid use

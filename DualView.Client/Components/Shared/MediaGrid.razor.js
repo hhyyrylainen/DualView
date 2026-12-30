@@ -11,11 +11,12 @@ const DROP_SEARCH_DISTANCE = 24;
 const AUTO_SCROLL_AREA = 60;
 const AUTO_SCROLL_SPEED = 18;
 
-// Scroll positions by page address, used to restore the position when navigating back
+// Scroll positions by page address and grid, used to restore the position when navigating back
 const scrollPositions = new Map();
-let navigatedThroughHistory = false;
+// Address that was reached by navigating through the browser history
+let historyAddress = null;
 
-window.addEventListener("popstate", () => navigatedThroughHistory = true);
+window.addEventListener("popstate", () => historyAddress = getAddress());
 
 // .NET side of each grid by the element
 const components = new WeakMap();
@@ -37,7 +38,7 @@ export function createGrid(container, component) {
     container.addEventListener("scroll", () => {
         // While the next page is loading, the old items are still visible but the address has already changed
         if (shownAddress === getAddress())
-            scrollPositions.set(shownAddress, container.scrollTop);
+            scrollPositions.set(getScrollKey(container), container.scrollTop);
     }, {passive: true, signal: abort.signal});
 
     return {
@@ -45,14 +46,17 @@ export function createGrid(container, component) {
             customOpen = hasCustomOpen;
             updateFocusableItem(container);
 
-            // The same address means that the items were just refreshed
+            // The same address means that the items were just refreshed. A grid in a hidden tab isn't what the address
+            // is about, and it needs to be in the same position when it is shown again.
             const address = getAddress();
-            if (shownAddress === address)
+            if (shownAddress === address || (shownAddress !== null && container.getClientRects().length === 0))
                 return;
 
             shownAddress = address;
-            container.scrollTop = navigatedThroughHistory ? scrollPositions.get(address) ?? 0 : 0;
-            navigatedThroughHistory = false;
+            if (historyAddress !== address)
+                historyAddress = null;
+
+            container.scrollTop = historyAddress ? scrollPositions.get(getScrollKey(container)) ?? 0 : 0;
         },
 
         scrollTo(key) {
@@ -69,6 +73,10 @@ export function createGrid(container, component) {
 
 function getAddress() {
     return location.href.split("#")[0];
+}
+
+function getScrollKey(container) {
+    return `${container.dataset.scrollKey ?? ""} ${getAddress()}`;
 }
 
 function getItem(element) {

@@ -120,7 +120,8 @@
                 <div class="images-area">
                     <div class="images-grid">
                         <SectionGrid Items="items" Selection="selection" Markers="groupMarkers" Big="bigPreviews"
-                                     DragTag="this" OnOpen="OpenViewer" OnDrop="HandleDrop"/>
+                                     DragTag="this" OnOpen="OpenViewer" OnDrop="HandleDrop"
+                                     ScrollKey="@Id.ToString()"/>
                     </div>
                 </div>
                 @if (editImageTags)
