@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Threading;
 using DualView.GUI.Services;
 using DualView.Shared.Models.DTO;
@@ -22,6 +23,7 @@ public class TagManagerWindowViewModel : ViewModelBase
     private CancellationTokenSource? searchCts;
     private CancellationTokenSource? modifierSearchCts;
     private CancellationTokenSource? superAliasSearchCts;
+    private int searchVersion;
 
     public TagManagerWindowViewModel()
     {
@@ -257,14 +259,33 @@ public class TagManagerWindowViewModel : ViewModelBase
 
     public async Task UpdateSearch()
     {
-        if (databaseService == null) return;
+        if (databaseService == null)
+            return;
+
+        var version = Interlocked.Increment(ref searchVersion);
+        var search = SearchString;
+
+        if (string.IsNullOrWhiteSpace(search))
+        {
+            await RunOnUiThreadAsync(() =>
+            {
+                if (version != searchVersion)
+                    return;
+
+                FoundTags.Clear();
+            });
+            return;
+        }
 
         try
         {
-            var tags = await databaseService.SearchTagsWildcardAsync(SearchString);
+            var tags = await databaseService.SearchTagsWildcardAsync(search);
 
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            await RunOnUiThreadAsync(() =>
             {
+                if (version != searchVersion)
+                    return;
+
                 FoundTags.Clear();
                 foreach (var tag in tags)
                 {
@@ -595,6 +616,14 @@ public class TagManagerWindowViewModel : ViewModelBase
     private void TriggerSearch()
     {
         searchCts?.Cancel();
+        searchCts = null;
+
+        if (string.IsNullOrWhiteSpace(SearchString))
+        {
+            _ = UpdateSearch();
+            return;
+        }
+
         searchCts = new CancellationTokenSource();
         var token = searchCts.Token;
 
@@ -697,5 +726,16 @@ public class TagManagerWindowViewModel : ViewModelBase
         EditSuperAlias = alias?.Alias ?? "";
         EditSuperAliasExpanded = alias?.Expanded ?? "";
         OnPropertyChanged(nameof(IsEditingSuperAlias));
+    }
+
+    private static Task RunOnUiThreadAsync(Action action)
+    {
+        if (Application.Current == null || Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+            return Task.CompletedTask;
+        }
+
+        return Dispatcher.UIThread.InvokeAsync(action).GetTask();
     }
 }

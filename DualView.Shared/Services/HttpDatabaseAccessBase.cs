@@ -648,6 +648,9 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
 
     public async Task<List<TagDTO>> SearchTagsWildcardAsync(string search)
     {
+        if (string.IsNullOrWhiteSpace(search))
+            return new List<TagDTO>();
+
         return await HttpClient.GetFromJsonAsync<List<TagDTO>>(
                    $"api/v1/tag/search?search={Uri.EscapeDataString(search)}") ??
                new List<TagDTO>();
