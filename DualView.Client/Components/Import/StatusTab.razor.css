@@ -1,0 +1,20 @@
+.status {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+}
+
+.status-events {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.status-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    padding: 0.5rem;
+    background-color: var(--bs-tertiary-bg);
+}

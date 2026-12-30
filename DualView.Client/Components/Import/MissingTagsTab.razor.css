@@ -1,0 +1,24 @@
+.missing-tags {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+}
+
+.missing-tags-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    padding: 0.5rem;
+}
+
+.missing-tags-sort {
+    margin-right: 0.5rem;
+}
+
+.missing-tags-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
