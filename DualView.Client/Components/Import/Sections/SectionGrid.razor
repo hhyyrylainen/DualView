@@ -1,0 +1,60 @@
+@* The images of a section. Only updated when something affecting them has changed, as otherwise typing in the text fields
+   of the section would be slow with many images. *@
+
+<MediaGrid Items="Items" Selection="Selection" RangeMode="RangeSelectionMode.Bidirectional" OnOpen="OnOpen"
+           DragGroup="import-sections" DragTag="DragTag" OnDrop="OnDrop" ItemWidth="@(Big ? 275 : 110)"
+           ItemHeight="@(Big ? 410 : 193)" Label="Images">
+    <AfterItem Context="item">
+        @if (Markers.TryGetValue(item.Id, out var marker) && marker.IsGroupEnd)
+        {
+            <span class="group-end" title="@marker.GroupInfo"></span>
+        }
+    </AfterItem>
+</MediaGrid>
+
+@code {
+    private IReadOnlyList<MediaItem>? shownItems;
+    private IReadOnlyDictionary<long, SimilarityGroupMarker>? shownMarkers;
+    private bool shownBig;
+    private bool changed;
+
+    [Parameter]
+    [EditorRequired]
+    public required IReadOnlyList<MediaItem> Items { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required GridSelection Selection { get; set; }
+
+    /// <summary>
+    ///   Similarity group markers by media. Needs to be a new object when changed.
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public required IReadOnlyDictionary<long, SimilarityGroupMarker> Markers { get; set; }
+
+    [Parameter]
+    public bool Big { get; set; }
+
+    [Parameter]
+    public object? DragTag { get; set; }
+
+    [Parameter]
+    public EventCallback<MediaItem> OnOpen { get; set; }
+
+    [Parameter]
+    public EventCallback<GridDrop> OnDrop { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        changed = !ReferenceEquals(shownItems, Items) || !ReferenceEquals(shownMarkers, Markers) || shownBig != Big;
+        shownItems = Items;
+        shownMarkers = Markers;
+        shownBig = Big;
+    }
+
+    protected override bool ShouldRender()
+    {
+        return changed;
+    }
+}

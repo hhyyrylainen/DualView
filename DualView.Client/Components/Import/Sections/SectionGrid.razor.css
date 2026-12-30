@@ -1,0 +1,16 @@
+/* In the middle of the gap after the item. Wider than the visible line to make it easier to point at. */
+.group-end {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: -0.6rem;
+    width: 0.6rem;
+}
+
+.group-end::before {
+    content: "";
+    position: absolute;
+    inset: 0 calc(50% - 2px);
+    border-radius: 2px;
+    background-color: var(--bs-warning);
+}
