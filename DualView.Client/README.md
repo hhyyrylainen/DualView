@@ -11,6 +11,12 @@ models are the reference for how things should work. The code style is in `AGENT
 - `Services/`: dialogs, live updates, clipboard, viewer overlay, login.
 - Scripts are next to their component as `Name.razor.js`, and styles as `Name.razor.css`.
 
+### Left out on purpose
+
+- Collection split view, automatic tagging, and exporting multiple images. A single image can be exported in the viewer.
+- Selecting an edited variant of media, as the desktop app can't create those anymore either.
+- Things a browser can't do or doesn't need: deleting local files after an upload, window recovery, and quitting.
+
 ## Rules
 
 - Windows of the desktop app are pages with their own address, opened with real links, so that they can be opened in a
@@ -77,6 +83,9 @@ Inherit `LiveComponentBase` in anything that uses data from the server. It has `
 
 If the page needs `DisposeAsync`, call `Dispose()` in it, as Blazor only calls one of them. Override `OnDispose` for
 normal cleanup.
+
+Pages with unsaved changes ask about losing them with a `NavigationLock`. Use `IsCurrentPage(context.TargetLocation)` to
+not ask when only the viewer is opened or closed.
 
 Many database methods throw instead of returning null when something doesn't exist. Use
 `Requests.GetOrNullAsync(() => Database.GetMediaFileAsync(id))` when that is an expected situation.
@@ -194,6 +203,9 @@ Without a selection, items are links that open with a click. With one, a click s
 @* Reports changes after a pause in typing, and doesn't lose unreported text when Value changes *@
 <DebouncedInput Value="@name" ValueChanged="SaveName" aria-label="Name"/>
 
+@* Searches must not be reported anymore after the page has changed *@
+<DebouncedInput Value="@SearchText" ValueChanged="Search" ReportWhenRemoved="false" type="search" aria-label="Search"/>
+
 <AutocompleteInput @bind-Value="name" Search="s => Database.SearchCollectionNamesAsync(s)" OnEnter="Accept"
                    aria-label="Collection"/>
 ```
@@ -230,6 +242,7 @@ DualView.Client.Tests/bin/Debug/net11.0/DualView.Client.Tests --filter "FullyQua
   there are errors in the browser. Set `AllowBrowserErrors` in tests that cause errors on purpose.
 - `Shared` has data for tests that only read. Tests that change something need to create their own data with `Data`.
 - Call `WaitForConnectionAsync` before changing something on the server that the page should react to.
+- Add new pages to `AccessibilityTests` and `RequiredLoginTests`.
 - Test destructive actions both by accepting and by canceling them.
 - To test the trimmed release build, publish the server and set `DUALVIEW_TEST_SERVER` to the path of the published
   `DualView.Server`. Tests with `[DevelopmentOnly]` are then skipped.
