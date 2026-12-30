@@ -1,0 +1,75 @@
+<div class="event @StateClass" role="listitem">
+    <div class="event-main">
+        <span class="event-time text-secondary">@Item.Event.CreatedAt.LocalDateTime.ToString("G")</span>
+        <strong>@Item.Event.EventType</strong>
+        <span class="event-detail">@Item.Event.Detail</span>
+
+        <span class="event-actions">
+            @if (Item.MainLink != null)
+            {
+                <a class="btn btn-outline-secondary btn-sm" href="@Item.MainLink" target="_blank"
+                   rel="noopener noreferrer">Open Main URL</a>
+            }
+
+            <button type="button" class="btn btn-outline-secondary btn-sm"
+                    disabled="@string.IsNullOrEmpty(Item.Event.ReferrerUrl)" @onclick="OnCopyReferrer">
+                Copy referrer
+            </button>
+
+            @if (Item.IsWarningOrError)
+            {
+                <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@Item.IsAcknowledged"
+                        @onclick="OnAcknowledge">
+                    @(Item.IsAcknowledged ? "Acknowledged" : "Acknowledge")
+                </button>
+            }
+
+            <button type="button" class="btn btn-outline-secondary btn-sm" aria-haspopup="menu"
+                    aria-label="More actions" title="More actions" @ref="menuButton"
+                    @onclick="() => OnMenuRequested.InvokeAsync(menuButton)">
+                ⋮
+            </button>
+        </span>
+    </div>
+
+    @if (!string.IsNullOrEmpty(Item.Event.MainUrl))
+    {
+        <div class="event-address">@Item.Event.MainUrl</div>
+    }
+
+    @if (!string.IsNullOrEmpty(Item.Event.ReferrerUrl))
+    {
+        <div class="event-address text-secondary">@Item.Event.ReferrerUrl</div>
+    }
+</div>
+
+@code {
+    private ElementReference menuButton;
+
+    [Parameter]
+    [EditorRequired]
+    public required RemoteScanEventItem Item { get; set; }
+
+    [Parameter]
+    public EventCallback OnCopyReferrer { get; set; }
+
+    [Parameter]
+    public EventCallback OnAcknowledge { get; set; }
+
+    /// <summary>
+    ///   Called with the element that the menu should be shown next to
+    /// </summary>
+    [Parameter]
+    public EventCallback<ElementReference> OnMenuRequested { get; set; }
+
+    private string? StateClass
+    {
+        get
+        {
+            if (Item.NeedsAttention)
+                return "event-problem";
+
+            return Item.IsWarningOrError ? "event-acknowledged" : null;
+        }
+    }
+}

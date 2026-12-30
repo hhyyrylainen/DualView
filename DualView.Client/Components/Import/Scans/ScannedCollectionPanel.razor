@@ -1,0 +1,513 @@
+@* A scanned gallery that can be accepted to an import section. The selection is stored on the server. *@
+@using System.Net
+@inherits LiveComponentBase
+@inject ViewerService Viewer
+@inject ILogger<ScannedCollectionPanel> Logger
+
+<section class="scan" aria-label="@status.Name">
+    <div class="scan-bar">
+        <div class="scan-name">
+            <AutocompleteInput Value="@targetName" ValueChanged="ChangeTargetName" MinimumLength="3"
+                               Search="s => Database.SearchUploadTargetNamesAsync(s)" aria-label="Target name"
+                               placeholder="Target name"/>
+        </div>
+
+        @if (CanPause)
+        {
+            <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="Pause">Pause</button>
+        }
+
+        @if (CanResume)
+        {
+            <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="() => Resume(false)">
+                Resume
+            </button>
+            <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="() => Resume(true)">
+                Resume (skip current)
+            </button>
+        }
+
+        <button type="button" class="btn btn-primary" disabled="@busy" @onclick="Accept">
+            Accept (@selection.Count)
+        </button>
+        <button type="button" class="btn btn-danger" disabled="@busy" @onclick="Delete">Delete</button>
+    </div>
+
+    <div class="scan-bar">
+        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => selection.SelectAll(items)">
+            Select All
+        </button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => selection.Clear()">
+            Deselect All
+        </button>
+
+        @if (status.ScanFailed)
+        {
+            <span class="scan-error text-danger" role="alert">@status.ScanError</span>
+        }
+    </div>
+
+    <div class="scan-media">
+        <MediaGrid Items="shownItems" Selection="selection" RangeMode="RangeSelectionMode.Bidirectional" OnOpen="Open"
+                   ItemWidth="110" ItemHeight="145" Label="@($"Images of {status.Name}")"/>
+    </div>
+
+    <div class="scan-status">
+        <span class="scan-status-text">@StatusText</span>
+        <span class="scan-url text-secondary" title="@status.CurrentlyScannedUrl">@status.CurrentlyScannedUrl</span>
+    </div>
+</section>
+
+@code {
+    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
+
+    private readonly GridSelection selection = new();
+
+    /// <summary>
+    ///   The selected items on the server, as far as is known here
+    /// </summary>
+    private readonly HashSet<long> savedSelection = new();
+
+    /// <summary>
+    ///   Items with a selection that may be newer here than in the data that is currently being loaded
+    /// </summary>
+    private readonly HashSet<long> changedDuringLoad = new();
+
+    private ScannedCollectionStatusDTO status = new();
+    private IReadOnlyList<MediaItem> items = [];
+
+    /// <summary>
+    ///   Items in the grid. Not updated while the tab is hidden, as the grid would then lose its scroll position due to
+    ///   the address of the page being different.
+    /// </summary>
+    private IReadOnlyList<MediaItem> shownItems = [];
+
+    private string targetName = string.Empty;
+    private bool targetNameEdited;
+
+    private CancellationTokenSource? pollCancellation;
+    private int stateVersion;
+    private bool busy;
+    private bool removed;
+    private bool initialized;
+    private bool applyingServerData;
+    private bool savingSelection;
+    private bool loading;
+    private bool loadAgain;
+
+    /// <summary>
+    ///   The data to show first. After this the panel keeps itself up to date.
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public required ScannedCollectionDTO InitialData { get; set; }
+
+    /// <summary>
+    ///   False while this isn't visible. The status is only polled while this is true.
+    /// </summary>
+    [Parameter]
+    public bool Active { get; set; }
+
+    /// <summary>
+    ///   Called when the scan no longer exists. May be called multiple times.
+    /// </summary>
+    [Parameter]
+    public EventCallback OnRemoved { get; set; }
+
+    private long Id => InitialData.Id;
+
+    private bool CanPause => status is { ScanFailed: false, ScanPaused: false, CurrentlyScannedUrl: not null };
+    private bool CanResume => status.ScanFailed || status.ScanPaused;
+
+    private string StatusText
+    {
+        get
+        {
+            if (status.ScanError != null)
+                return status.ScanError;
+
+            if (status.ScanPaused)
+                return "Paused";
+
+            return status.CurrentlyScannedUrl == null
+                ? $"Scan complete ({items.Count} images)"
+                : $"Scanning {items.Count} images…";
+        }
+    }
+
+    protected override void Subscribe()
+    {
+        SignalR.OnScannedCollectionUpdated += OnScannedCollectionUpdated;
+        selection.OnChanged += OnSelectionChanged;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnScannedCollectionUpdated -= OnScannedCollectionUpdated;
+        selection.OnChanged -= OnSelectionChanged;
+    }
+
+    protected override void OnDispose()
+    {
+        StopPolling();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (!initialized)
+        {
+            initialized = true;
+            ApplyServerData(InitialData);
+        }
+
+        if (Active)
+        {
+            shownItems = items;
+            StartPolling();
+        }
+        else
+        {
+            StopPolling();
+        }
+    }
+
+    protected override Task RefreshAsync()
+    {
+        return LoadAsync();
+    }
+
+    private void OnScannedCollectionUpdated(long id)
+    {
+        if (id == Id)
+            RunInBackground("Failed to refresh scanned gallery", LoadAsync);
+    }
+
+    /// <summary>
+    ///   Loads the scan again. While accepting there can be updates faster than they can be loaded, so there is only one
+    ///   load at a time.
+    /// </summary>
+    private async Task LoadAsync()
+    {
+        if (loading)
+        {
+            loadAgain = true;
+            return;
+        }
+
+        loading = true;
+        try
+        {
+            do
+            {
+                loadAgain = false;
+                changedDuringLoad.Clear();
+                changedDuringLoad.UnionWith(GetUnsavedItems());
+
+                var collection = await Database.GetScannedCollectionAsync(Id);
+
+                if (Disposed || removed)
+                    return;
+
+                if (collection == null)
+                {
+                    await ReportRemoved();
+                    return;
+                }
+
+                ApplyServerData(collection);
+                StateHasChanged();
+            } while (loadAgain);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void ApplyServerData(ScannedCollectionDTO collection)
+    {
+        ++stateVersion;
+        status = new ScannedCollectionStatusDTO
+        {
+            Id = collection.Id,
+            Name = collection.Name,
+            ScanFailed = collection.ScanFailed,
+            ScanPaused = collection.ScanPaused,
+            ScanError = collection.ScanError,
+            CurrentlyScannedUrl = collection.CurrentlyScannedUrl,
+            FoundMediaCount = collection.FoundMediaCount,
+            SelectedMediaCount = collection.SelectedMediaCount,
+        };
+
+        // The user may have cleared the name to write another one
+        if (!targetNameEdited && string.IsNullOrWhiteSpace(targetName))
+            targetName = collection.Name;
+
+        var newItems = collection.Media.Select(m => MediaItem.FromScan(collection.Id, m)).ToList();
+        var newSelection = new List<long>();
+        var newSavedSelection = new List<long>();
+
+        foreach (var media in collection.Media)
+        {
+            var changedHere = changedDuringLoad.Contains(media.Id);
+
+            if (changedHere ? selection.IsSelected(media.Id) : media.Selected)
+                newSelection.Add(media.Id);
+
+            if (changedHere ? savedSelection.Contains(media.Id) : media.Selected)
+                newSavedSelection.Add(media.Id);
+        }
+
+        savedSelection.Clear();
+        savedSelection.UnionWith(newSavedSelection);
+
+        // Keeping the same list avoids unnecessary work in the grid
+        if (!items.SequenceEqual(newItems))
+            items = newItems;
+
+        if (Active)
+            shownItems = items;
+
+        ReplaceSelection(newSelection);
+    }
+
+    private void ReplaceSelection(IEnumerable<long> ids)
+    {
+        applyingServerData = true;
+        selection.Replace(ids);
+        applyingServerData = false;
+    }
+
+    private async Task ReportRemoved()
+    {
+        removed = true;
+        StopPolling();
+        await OnRemoved.InvokeAsync();
+    }
+
+    // Status
+
+    private void StartPolling()
+    {
+        if (pollCancellation != null || removed || Disposed)
+            return;
+
+        pollCancellation = new CancellationTokenSource();
+        _ = PollStatusAsync(pollCancellation.Token);
+    }
+
+    private void StopPolling()
+    {
+        pollCancellation?.Cancel();
+        pollCancellation?.Dispose();
+        pollCancellation = null;
+    }
+
+    /// <summary>
+    ///   Most changes to the status of a scan don't cause update events
+    /// </summary>
+    private async Task PollStatusAsync(CancellationToken cancellation)
+    {
+        while (!cancellation.IsCancellationRequested)
+        {
+            try
+            {
+                var version = stateVersion;
+                var newStatus = await Requests.GetOrNullAsync(() => Database.GetScannedCollectionStatusAsync(Id));
+
+                if (cancellation.IsCancellationRequested)
+                    return;
+
+                if (newStatus == null)
+                {
+                    await ReportRemoved();
+                    return;
+                }
+
+                if (version == stateVersion)
+                    await ApplyPolledStatus(newStatus);
+            }
+            catch (Exception e)
+            {
+                // This is tried again soon, and there is already an indicator for not having a connection
+                Logger.LogDebug(e, "Failed to refresh scanned gallery status {Id}", Id);
+            }
+
+            try
+            {
+                await Task.Delay(PollInterval, cancellation);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+    }
+
+    private async Task ApplyPolledStatus(ScannedCollectionStatusDTO newStatus)
+    {
+        var changed = newStatus.Name != status.Name || newStatus.ScanFailed != status.ScanFailed ||
+            newStatus.ScanPaused != status.ScanPaused || newStatus.ScanError != status.ScanError ||
+            newStatus.CurrentlyScannedUrl != status.CurrentlyScannedUrl;
+
+        status = newStatus;
+
+        if (changed)
+            StateHasChanged();
+
+        // There are no events about the selection changing in another tab
+        if (!savingSelection && (newStatus.FoundMediaCount != items.Count ||
+                newStatus.SelectedMediaCount != savedSelection.Count))
+        {
+            await LoadAsync();
+        }
+    }
+
+    // Selection
+
+    private List<long> GetUnsavedItems()
+    {
+        return items.Select(i => i.Id).Where(i => selection.IsSelected(i) != savedSelection.Contains(i)).ToList();
+    }
+
+    private void OnSelectionChanged()
+    {
+        if (applyingServerData)
+            return;
+
+        ++stateVersion;
+        changedDuringLoad.UnionWith(GetUnsavedItems());
+
+        // The viewer can also change the selection, and that doesn't update this component
+        _ = InvokeAsync(StateHasChanged);
+
+        if (!savingSelection)
+            _ = InvokeAsync(SaveSelectionAsync);
+    }
+
+    /// <summary>
+    ///   Sends changes one at a time until the server has the same selection. This also finishes after leaving the page.
+    /// </summary>
+    private async Task SaveSelectionAsync()
+    {
+        savingSelection = true;
+
+        var saved = await TryAsync("Failed to update gallery selection", async () =>
+        {
+            while (GetUnsavedItems() is { Count: > 0 } unsaved)
+            {
+                var ids = items.Select(i => i.Id).ToList();
+                var selectAll = ids.All(selection.IsSelected);
+
+                if (unsaved.Count > 1 && (selectAll || selection.Count == 0))
+                {
+                    await Database.SetScannedCollectionMediaSelectionAsync(Id, selectAll);
+
+                    savedSelection.ExceptWith(ids);
+                    if (selectAll)
+                        savedSelection.UnionWith(ids);
+                }
+                else
+                {
+                    await SaveItemSelectionAsync(unsaved[0], selection.IsSelected(unsaved[0]));
+                }
+
+                ++stateVersion;
+            }
+        });
+
+        savingSelection = false;
+
+        if (!saved && !Disposed)
+        {
+            ReplaceSelection(savedSelection.ToList());
+            StateHasChanged();
+        }
+    }
+
+    private async Task SaveItemSelectionAsync(long mediaId, bool selected)
+    {
+        try
+        {
+            await Database.SetScannedMediaSelectedAsync(mediaId, selected);
+        }
+        catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.NotFound)
+        {
+            // Was just imported, an update about it is coming
+        }
+
+        if (selected)
+        {
+            savedSelection.Add(mediaId);
+        }
+        else
+        {
+            savedSelection.Remove(mediaId);
+        }
+    }
+
+    // Actions
+
+    private void ChangeTargetName(string newName)
+    {
+        targetName = newName;
+        targetNameEdited = true;
+    }
+
+    private void Open(MediaItem item)
+    {
+        Viewer.Show(item, new ListBrowse(() => items, selection));
+    }
+
+    private Task Pause()
+    {
+        return RunAction("Failed to pause gallery scan", async () =>
+        {
+            await BackendAPI.PauseScannedCollectionAsync(Id);
+            await LoadAsync();
+        });
+    }
+
+    private Task Resume(bool skipCurrent)
+    {
+        return RunAction("Failed to resume gallery scan", async () =>
+        {
+            await BackendAPI.ResumeScannedCollectionAsync(Id, skipCurrent);
+            await LoadAsync();
+        });
+    }
+
+    private Task Accept()
+    {
+        var name = targetName.Trim();
+
+        if (name.Length == 0)
+        {
+            Dialogs.ShowError("Cannot accept gallery", new ArgumentException("Enter a target name."));
+            return Task.CompletedTask;
+        }
+
+        return RunAction("Failed to accept gallery", async () =>
+        {
+            await Database.GetOrCreateUploadSectionAsync(name);
+            await BackendAPI.AcceptScannedCollectionAsync(Id, name, selection.GetInOrder(items));
+            await LoadAsync();
+        });
+    }
+
+    private Task Delete()
+    {
+        return RunAction("Failed to delete gallery scan", async () =>
+        {
+            await BackendAPI.DeleteScannedCollectionAsync(Id);
+            await ReportRemoved();
+        });
+    }
+
+    private async Task RunAction(string errorTitle, Func<Task> action)
+    {
+        busy = true;
+        await TryAsync(errorTitle, action);
+        busy = false;
+    }
+}

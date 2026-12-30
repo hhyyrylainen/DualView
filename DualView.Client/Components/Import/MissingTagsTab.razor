@@ -1,3 +1,183 @@
+@using DualView.Client.Components.Import.MissingTags
 @inherits ImporterTabBase
 
-<p class="p-3 text-secondary">This tab is not implemented yet.</p>
+<div class="missing-tags">
+    <div class="missing-tags-bar">
+        <label class="missing-tags-sort">
+            <input type="checkbox" class="form-check-input" @bind="sortByFrequency" @bind:after="UpdateGroups"/>
+            Sort by frequency
+        </label>
+        <button type="button" class="btn btn-outline-secondary" @onclick="ClearCurrentDetections">
+            Clear current detections
+        </button>
+        <button type="button" class="btn btn-outline-secondary" @onclick="ResetIgnoredTags">
+            Reset ignored tags
+        </button>
+    </div>
+
+    <div class="missing-tags-list" role="list" aria-label="Missing tags">
+        @if (loaded && groups.Count == 0)
+        {
+            <p class="p-3 text-secondary">No missing tags.</p>
+        }
+
+        @* Only creates the rows that are visible *@
+        <Virtualize Items="groups" Context="group" ItemSize="44">
+            <MissingTagRow @key="group.Tag" Tag="@group.Tag" Count="group.Count"
+                           Disabled="busyTags.Contains(group.Tag)" OnIgnore="() => Ignore(group.Tag)"
+                           OnQuickCreate="type => QuickCreate(group.Tag, type)"/>
+        </Virtualize>
+    </div>
+</div>
+
+@code {
+    private readonly HashSet<string> busyTags = new();
+
+    private List<MissingTagDTO> tags = [];
+    private List<TagGroup> groups = [];
+    private string? shownTitle;
+    private bool sortByFrequency;
+    private bool wasActive;
+    private bool loading;
+    private bool loadAgain;
+    private bool loaded;
+
+    protected override void Subscribe()
+    {
+        SignalR.OnMissingTagsUpdated += OnMissingTagsUpdated;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnMissingTagsUpdated -= OnMissingTagsUpdated;
+    }
+
+    protected override Task OnInitializedAsync()
+    {
+        return TryAsync("Failed to load missing tags", LoadAsync);
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var wasOpened = Active && !wasActive;
+        wasActive = Active;
+
+        // The first load is already done when initializing
+        if (wasOpened && loaded)
+            await TryAsync("Failed to load missing tags", LoadAsync);
+    }
+
+    protected override Task RefreshAsync()
+    {
+        return LoadAsync();
+    }
+
+    private void OnMissingTagsUpdated()
+    {
+        RunInBackground("Failed to load missing tags", LoadAsync);
+    }
+
+    /// <summary>
+    ///   Importing can cause a lot of updates in a short time, so there is only one load at a time
+    /// </summary>
+    private async Task LoadAsync()
+    {
+        if (loading)
+        {
+            loadAgain = true;
+            return;
+        }
+
+        loading = true;
+        try
+        {
+            do
+            {
+                loadAgain = false;
+                tags = await Database.GetMissingTagsAsync();
+                loaded = true;
+                UpdateGroups();
+                await UpdateTitle();
+
+                if (!Disposed)
+                    StateHasChanged();
+            } while (loadAgain && !Disposed);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void UpdateGroups()
+    {
+        var grouped = tags.GroupBy(t => t.Tag, StringComparer.Ordinal).Select(g => new TagGroup(g.Key, g.Count()));
+
+        if (sortByFrequency)
+            grouped = grouped.OrderByDescending(g => g.Count);
+
+        groups = grouped.ToList();
+    }
+
+    private async Task UpdateTitle()
+    {
+        var title = $"Missing Tags ({groups.Count})";
+
+        if (title == shownTitle || Disposed)
+            return;
+
+        shownTitle = title;
+        await OnTitleChanged.InvokeAsync(title);
+    }
+
+    private Task Ignore(string tag)
+    {
+        return RunTagAction(tag, $"Failed to ignore '{tag}'", () => Database.AddIgnoredTagAsync(tag));
+    }
+
+    private Task QuickCreate(string tag, QuickTagType type)
+    {
+        return RunTagAction(tag, $"Failed to create '{tag}' as {type.ToString().ToLowerInvariant()}",
+            () => BackendAPI.QuickCreateMissingTag(tag, type));
+    }
+
+    private async Task RunTagAction(string tag, string errorTitle, Func<Task> action)
+    {
+        if (!busyTags.Add(tag))
+            return;
+
+        await TryAsync(errorTitle, async () =>
+        {
+            await action();
+            await LoadAsync();
+        });
+        busyTags.Remove(tag);
+    }
+
+    private Task ClearCurrentDetections()
+    {
+        return TryAsync("Failed to clear current detections", async () =>
+        {
+            await BackendAPI.ClearCurrentMissingTagDetections();
+            await LoadAsync();
+        });
+    }
+
+    private async Task ResetIgnoredTags()
+    {
+        if (await Dialogs.ShowConfirmation("Reset ignored tags?",
+                "This will permanently clear ALL ignored tags, causing every previously ignored tag to be detected " +
+                "as missing again. This cannot be undone. Continue?", true) != true)
+        {
+            return;
+        }
+
+        await TryAsync("Failed to reset ignored tags", async () =>
+        {
+            await Database.ClearIgnoredTagsAsync();
+            await LoadAsync();
+        });
+    }
+
+    private sealed record TagGroup(string Tag, int Count);
+}
