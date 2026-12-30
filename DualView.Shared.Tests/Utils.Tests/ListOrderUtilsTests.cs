@@ -47,6 +47,15 @@ public class ListOrderUtilsTests
         Assert.True(onlyMoves);
     }
 
+    [Fact]
+    public void ListOrderUtils_ApplyOrder_WorksWhenItemsHaveChanged()
+    {
+        // 2 has been removed and 5 added after the order was calculated
+        var collection = new ObservableCollection<int>([1, 3, 5, 4]);
+        ListOrderUtils.ApplyOrder(collection, [4, 2, 3, 1]);
+        Assert.Equal([4, 3, 1, 5], collection);
+    }
+
     private static List<int> Parse(string text)
     {
         return text.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToList();

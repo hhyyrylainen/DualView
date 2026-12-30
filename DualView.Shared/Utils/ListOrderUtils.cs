@@ -75,14 +75,24 @@ public static class ListOrderUtils
     ///   Changes an observable collection to have the wanted order with only move operations
     /// </summary>
     /// <param name="collection">Collection to modify</param>
-    /// <param name="desiredOrder">All the items in the collection in the wanted order</param>
+    /// <param name="desiredOrder">
+    ///   The items in the wanted order. Ones that aren't in the collection anymore are skipped, and items of the
+    ///   collection that are missing from this end up last.
+    /// </param>
     public static void ApplyOrder<T>(ObservableCollection<T> collection, IReadOnlyList<T> desiredOrder)
     {
-        for (var index = 0; index < desiredOrder.Count; ++index)
+        var nextIndex = 0;
+
+        foreach (var item in desiredOrder)
         {
-            var currentIndex = collection.IndexOf(desiredOrder[index]);
-            if (currentIndex != index)
-                collection.Move(currentIndex, index);
+            var currentIndex = collection.IndexOf(item);
+            if (currentIndex < 0)
+                continue;
+
+            if (currentIndex != nextIndex)
+                collection.Move(currentIndex, nextIndex);
+
+            ++nextIndex;
         }
     }
 }

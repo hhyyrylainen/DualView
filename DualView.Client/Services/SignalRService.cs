@@ -9,7 +9,13 @@ public class SignalRService : SignalRServiceBase, IAsyncDisposable
     private readonly HubConnection hubConnection;
 
     private bool connectionWanted;
-    private bool connecting;
+
+    /// <summary>
+    ///   Set while trying to connect
+    /// </summary>
+    private CancellationTokenSource? connectCancellation;
+
+    private Task connectTask = Task.CompletedTask;
 
     /// <summary>
     ///   True when there may be updates that were not received
@@ -42,8 +48,7 @@ public class SignalRService : SignalRServiceBase, IAsyncDisposable
         {
             // This is just information level as we don't want to send this to the server
             Logger.LogInformation("Connection lost. Reconnecting...");
-            missedUpdates = true;
-            OnConnectionStatusChanged?.Invoke(false);
+            ReportDisconnected();
             return Task.CompletedTask;
         };
 
@@ -57,8 +62,7 @@ public class SignalRService : SignalRServiceBase, IAsyncDisposable
         hubConnection.Closed += error =>
         {
             Logger.LogInformation(error, "Connection closed");
-            missedUpdates = true;
-            OnConnectionStatusChanged?.Invoke(false);
+            ReportDisconnected();
 
             // The automatic reconnection doesn't handle all cases
             if (connectionWanted)
@@ -73,43 +77,23 @@ public class SignalRService : SignalRServiceBase, IAsyncDisposable
     /// <summary>
     ///   Connects to the server. If that doesn't work, this keeps retrying until <see cref="StopConnectionAsync"/>.
     /// </summary>
-    public override async Task StartConnectionAsync()
+    public override Task StartConnectionAsync()
     {
         connectionWanted = true;
 
-        if (connecting)
-            return;
+        // Already trying to connect
+        if (connectCancellation != null)
+            return Task.CompletedTask;
 
-        connecting = true;
-        try
-        {
-            for (var attempt = 0; connectionWanted && hubConnection.State == HubConnectionState.Disconnected; ++attempt)
-            {
-                try
-                {
-                    await hubConnection.StartAsync();
-                    ReportConnected();
-                    return;
-                }
-                catch (Exception e)
-                {
-                    Logger.LogInformation(e, "Error starting SignalR connection");
-                    missedUpdates = true;
-                    OnConnectionStatusChanged?.Invoke(false);
-                }
-
-                await Task.Delay(RetryPolicy.GetDelay(attempt));
-            }
-        }
-        finally
-        {
-            connecting = false;
-        }
+        connectCancellation = new CancellationTokenSource();
+        connectTask = ConnectAsync(connectTask, connectCancellation);
+        return connectTask;
     }
 
     public async Task StopConnectionAsync()
     {
         connectionWanted = false;
+        CancelConnecting();
         await hubConnection.StopAsync();
     }
 
@@ -121,12 +105,65 @@ public class SignalRService : SignalRServiceBase, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         connectionWanted = false;
+        CancelConnecting();
         await hubConnection.DisposeAsync();
+    }
+
+    private async Task ConnectAsync(Task previousAttempt, CancellationTokenSource cancellation)
+    {
+        try
+        {
+            // A canceled attempt may still be using the connection
+            await previousAttempt;
+
+            for (var attempt = 0; hubConnection.State == HubConnectionState.Disconnected; ++attempt)
+            {
+                cancellation.Token.ThrowIfCancellationRequested();
+
+                try
+                {
+                    await hubConnection.StartAsync(cancellation.Token);
+                    cancellation.Token.ThrowIfCancellationRequested();
+                    ReportConnected();
+                    return;
+                }
+                catch (Exception e) when (!cancellation.IsCancellationRequested)
+                {
+                    Logger.LogInformation(e, "Error starting SignalR connection");
+                    ReportDisconnected();
+                }
+
+                await Task.Delay(RetryPolicy.GetDelay(attempt), cancellation.Token);
+            }
+        }
+        catch (Exception e) when (cancellation.IsCancellationRequested)
+        {
+            Logger.LogDebug(e, "Connecting was canceled");
+        }
+        finally
+        {
+            // This has already been replaced if connecting was canceled and started again
+            if (connectCancellation == cancellation)
+                connectCancellation = null;
+        }
+    }
+
+    private void CancelConnecting()
+    {
+        var cancellation = connectCancellation;
+        connectCancellation = null;
+        cancellation?.Cancel();
+    }
+
+    private void ReportDisconnected()
+    {
+        missedUpdates = true;
+        NotifyListeners(OnConnectionStatusChanged, l => l(false));
     }
 
     private void ReportConnected()
     {
-        OnConnectionStatusChanged?.Invoke(true);
+        NotifyListeners(OnConnectionStatusChanged, l => l(true));
 
         if (!missedUpdates)
             return;

@@ -67,7 +67,7 @@ public class HttpBackendAPI : IBackendAPI
     {
         using var response = await HttpClient.PostAsJsonAsync($"api/v1/media/{changedMedia.Id}/previewChanges",
             changedMedia, cancellationToken);
-        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response, cancellationToken);
         return new MediaPreview(await response.Content.ReadAsByteArrayAsync(cancellationToken),
             response.Content.Headers.ContentType?.MediaType);
     }
@@ -113,7 +113,7 @@ public class HttpBackendAPI : IBackendAPI
                 Tag = tag,
                 Type = type,
             });
-        await HttpResponseUtils.EnsureSuccessStatusCodeWithDescriptionAsync(response);
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<IReadOnlyList<RemoteScanEventDTO>> GetRemoteScanEvents()
@@ -136,13 +136,13 @@ public class HttpBackendAPI : IBackendAPI
                 MainUrl = mainUrl,
                 ReferrerUrl = referrerUrl,
             });
-        await HttpResponseUtils.EnsureSuccessStatusCodeWithDescriptionAsync(response);
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<bool> SkipCurrentRemoteDownloadRetries()
     {
         using var response = await HttpClient.PostAsync("api/v1/remoteScan/download/skipCurrent", null);
-        await HttpResponseUtils.EnsureSuccessStatusCodeWithDescriptionAsync(response);
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return await response.Content.ReadFromJsonAsync<bool>();
     }
 
@@ -240,7 +240,7 @@ public class HttpBackendAPI : IBackendAPI
         CancellationToken cancellationToken = default)
     {
         using var response = await HttpClient.PostAsJsonAsync("api/v1/AutoTagging/submit", request, cancellationToken);
-        await HttpResponseUtils.EnsureSuccessStatusCodeWithDescriptionAsync(response);
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return await response.Content.ReadFromJsonAsync<AutoTagJobSubmissionResponse>(cancellationToken) ??
                throw new InvalidOperationException("Failed to deserialize automatic tagging submission response");
     }
@@ -250,7 +250,7 @@ public class HttpBackendAPI : IBackendAPI
     {
         using var response =
             await HttpClient.GetAsync($"api/v1/AutoTagging/jobs/{Uri.EscapeDataString(jobId)}", cancellationToken);
-        await HttpResponseUtils.EnsureSuccessStatusCodeWithDescriptionAsync(response);
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return await response.Content.ReadFromJsonAsync<AutoTagJobStatusResponse>(cancellationToken) ??
                throw new InvalidOperationException("Failed to deserialize automatic tagging status response");
     }

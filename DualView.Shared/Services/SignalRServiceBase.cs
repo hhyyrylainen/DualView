@@ -51,7 +51,27 @@ public abstract class SignalRServiceBase : ISignalRService
 
     protected void NotifyConnectionRestored()
     {
-        OnConnectionRestored?.Invoke();
+        NotifyListeners(OnConnectionRestored, l => l());
+    }
+
+    /// <summary>
+    ///   Calls all listeners of an event even if some of them fail. Used for the state of the connection, as a problem
+    ///   in a listener must not affect keeping the connection open.
+    /// </summary>
+    protected void NotifyListeners<T>(T? listeners, Action<T> call)
+        where T : Delegate
+    {
+        foreach (var listener in Delegate.EnumerateInvocationList(listeners))
+        {
+            try
+            {
+                call(listener);
+            }
+            catch (Exception e)
+            {
+                Logger.LogError(e, "Listener of connection state changes failed");
+            }
+        }
     }
 
     protected void RegisterBaseListeners(HubConnection hubConnection)

@@ -1661,6 +1661,11 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
             await updateNotifier.NotifyMediaFolderContentsUpdated(folderId);
         }
 
+        await updateNotifier.NotifyCollectionUpdated(collection.Id);
+
+        if (mediaToCategorize.Count > 0)
+            await updateNotifier.NotifyCollectionContentsUpdated(Collection.UncategorizedCollectionId);
+
         logger.LogInformation(
             "Purged collection '{CollectionName}' ({CollectionId}) and re-categorized {MediaCount} media files",
             collection.Name, collection.Id, mediaToCategorize.Count);

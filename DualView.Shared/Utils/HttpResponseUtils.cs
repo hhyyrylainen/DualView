@@ -10,11 +10,13 @@ public static class HttpResponseUtils
     /// <summary>
     ///   Reads a human-readable error description from a failed response
     /// </summary>
-    public static async Task<string> ReadErrorDescriptionAsync(HttpResponseMessage response)
+    public static async Task<string> ReadErrorDescriptionAsync(HttpResponseMessage response,
+        CancellationToken cancellationToken = default)
     {
-        var responseBody = await response.Content.ReadAsStringAsync();
+        var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
         if (string.IsNullOrWhiteSpace(responseBody) ||
-            response.Content.Headers.ContentType?.MediaType == "text/html")
+            string.Equals(response.Content.Headers.ContentType?.MediaType, "text/html",
+                StringComparison.OrdinalIgnoreCase))
         {
             return $"Server returned {(int)response.StatusCode} {response.ReasonPhrase}.";
         }
@@ -44,12 +46,13 @@ public static class HttpResponseUtils
     ///   Like <see cref="HttpResponseMessage.EnsureSuccessStatusCode"/> but includes the server's error description
     ///   in the thrown exception
     /// </summary>
-    public static async Task EnsureSuccessStatusCodeWithDescriptionAsync(HttpResponseMessage response)
+    public static async Task EnsureSuccessStatusCodeWithDescriptionAsync(HttpResponseMessage response,
+        CancellationToken cancellationToken = default)
     {
         if (response.IsSuccessStatusCode)
             return;
 
-        var description = await ReadErrorDescriptionAsync(response);
+        var description = await ReadErrorDescriptionAsync(response, cancellationToken);
         throw new HttpRequestException(description, null, response.StatusCode);
     }
 }

@@ -74,4 +74,33 @@ public class DeletedItemTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.PurgeMediaFolderAsync(MediaFolder.RootFolderId));
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PurgeCollection_NotifiesAboutChangedCollections(bool hasMedia)
+    {
+        using var context = SqliteTestHelpers.CreateContext(true);
+        var collection = new Collection("Deleted") { IsDeleted = true };
+        context.Add(collection);
+
+        if (hasMedia)
+        {
+            context.Add(new CollectionItem
+            {
+                Collection = collection,
+                MediaFile = new MediaFile("image.jpg", "purge-hash"),
+            });
+        }
+
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        context.ChangeTracker.Clear();
+        var notifier = Substitute.For<IEntityUpdateNotifier>();
+
+        await SqliteTestHelpers.CreateService(context, notifier).PurgeCollectionAsync(collection.Id);
+
+        await notifier.Received(1).NotifyCollectionUpdated(collection.Id);
+        await notifier.Received(hasMedia ? 1 : 0)
+            .NotifyCollectionContentsUpdated(Collection.UncategorizedCollectionId);
+    }
 }
