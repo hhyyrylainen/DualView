@@ -5,7 +5,6 @@ using DualView.Shared.Responses;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 
 namespace DualView.Server.Controllers;
 
@@ -51,18 +50,19 @@ public class AuthController : Controller
 
     [HttpPost("login")]
     [AllowAnonymous]
-    [EnableRateLimiting(WebLoginSetup.LoginRateLimit)]
+    [TypeFilter<LoginRateLimitFilter>]
     public async Task<IActionResult> Login([FromBody] WebLoginRequest request)
     {
+        var address = ProxyHeaders.GetClientAddress(HttpContext, !configuration.AlwaysRequireLogin);
         var principal = await webLogin.LoginAsync(request.Password);
 
         if (principal == null)
         {
-            logger.LogWarning("Failed web login attempt from {RemoteAddress}", HttpContext.Connection.RemoteIpAddress);
+            logger.LogWarning("Failed web login attempt from {RemoteAddress}", address);
             return Problem("Wrong password", statusCode: StatusCodes.Status401Unauthorized);
         }
 
-        logger.LogInformation("Successful web login from {RemoteAddress}", HttpContext.Connection.RemoteIpAddress);
+        logger.LogInformation("Successful web login from {RemoteAddress}", address);
         await HttpContext.SignInAsync(principal, new AuthenticationProperties { IsPersistent = true });
         return Ok();
     }
