@@ -13,8 +13,11 @@ public static class HttpResponseUtils
     public static async Task<string> ReadErrorDescriptionAsync(HttpResponseMessage response)
     {
         var responseBody = await response.Content.ReadAsStringAsync();
-        if (string.IsNullOrWhiteSpace(responseBody))
+        if (string.IsNullOrWhiteSpace(responseBody) ||
+            response.Content.Headers.ContentType?.MediaType == "text/html")
+        {
             return $"Server returned {(int)response.StatusCode} {response.ReasonPhrase}.";
+        }
 
         try
         {
@@ -31,7 +34,7 @@ public static class HttpResponseUtils
         }
         catch (JsonException)
         {
-            // The response may be plain text or an HTML error page.
+            // The response may be plain text.
         }
 
         return responseBody;

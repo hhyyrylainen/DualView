@@ -1,6 +1,5 @@
 @using System.Globalization
 @using System.Net
-@using System.Text.Json
 @inherits LiveComponentBase
 
 <PanelLayout Location="Location" OnLocationChanged="OnLocationChanged" GetUrl="GetUrl" Items="foundTags"
@@ -144,21 +143,6 @@
         await Task.WhenAll(tasks);
     }
 
-    /// <summary>
-    ///   The server responds with an empty response instead of null, which can't be read as JSON
-    /// </summary>
-    private static async Task<TagDTO?> GetTagOrNull(Func<Task<TagDTO?>> get)
-    {
-        try
-        {
-            return await get();
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
     private static string ToKey(long id)
     {
         return id.ToString(CultureInfo.InvariantCulture);
@@ -224,7 +208,7 @@
 
     private async Task<TagFormData?> LoadFormData(long id)
     {
-        var tag = await GetTagOrNull(() => Database.GetTagAsync(id));
+        var tag = await Database.GetTagAsync(id);
         if (tag == null)
             return null;
 
@@ -334,7 +318,7 @@
     {
         return ChangeEdited("Failed to merge tag", async (tagId, _) =>
         {
-            var target = await GetTagOrNull(() => Database.GetTagByNameAsync(mergeTarget.Trim())) ??
+            var target = await Database.GetTagByNameAsync(mergeTarget.Trim()) ??
                 throw new ArgumentException("The target tag was not found.");
 
             await Database.MergeTagAsync(tagId, target.Id);
@@ -384,7 +368,7 @@
             if (existingTagId is not { } id || id == ownerTagId)
                 continue;
 
-            var existingTag = await GetTagOrNull(() => Database.GetTagAsync(id));
+            var existingTag = await Database.GetTagAsync(id);
             throw new ArgumentException(
                 $"Alias '{alias}' is already used by tag '{existingTag?.Name ?? $"ID {id}"}'.");
         }

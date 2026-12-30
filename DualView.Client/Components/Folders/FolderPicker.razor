@@ -49,6 +49,8 @@
     private long currentFolderId = MediaFolderInfo.RootFolderId;
     private int navigationVersion;
     private bool loaded;
+    private bool navigating;
+    private bool refreshAfterNavigation;
 
     /// <summary>
     ///   The selected path. When changed from outside, moves to the new path.
@@ -71,6 +73,13 @@
 
     protected override Task RefreshAsync()
     {
+        // Updates from the server must not cancel moving to another folder
+        if (navigating)
+        {
+            refreshAfterNavigation = true;
+            return Task.CompletedTask;
+        }
+
         return LoadFolders(++navigationVersion, currentFolderId);
     }
 
@@ -95,6 +104,7 @@
     {
         var path = NormalizePath(newPath);
         var version = ++navigationVersion;
+        navigating = true;
 
         await TryAsync("Failed to load folders", async () =>
         {
@@ -136,6 +146,18 @@
                 await PathChanged.InvokeAsync(path);
             }
         });
+
+        // A newer navigation takes care of these
+        if (version != navigationVersion)
+            return;
+
+        navigating = false;
+
+        if (refreshAfterNavigation)
+        {
+            refreshAfterNavigation = false;
+            await TryAsync("Failed to load folders", RefreshAsync);
+        }
     }
 
     private async Task LoadFolders(int version, long id)

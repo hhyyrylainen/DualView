@@ -94,6 +94,7 @@ public class FolderTests : WebTestBase
         await Expect(Dialog.GetByLabel("Folder path")).ToHaveValueAsync($"/{second}");
         await Dialog.GetByLabel("Search folders").FillAsync(string.Empty);
         await Dialog.GetByText("New Folder").ClickAsync();
+        await Expect(Dialog).ToContainTextAsync("New Media Folder");
         await Dialog.GetByRole(AriaRole.Textbox).FillAsync(created);
         await Dialog.GetByRole(AriaRole.Textbox).PressAsync("Enter");
         await Expect(Dialog.Locator(".media-item")).ToHaveTextAsync([created]);

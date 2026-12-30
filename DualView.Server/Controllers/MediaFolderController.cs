@@ -5,11 +5,13 @@ using DualView.Shared.Models.Enums;
 using DualView.Shared.Requests;
 using Backend.Services;
 using Backend.Utilities;
+using DualView.Server.Utilities;
 using Microsoft.AspNetCore.Mvc;
 
 namespace DualView.Server.Controllers;
 
 [ApiController]
+[ReportInvalidRequests]
 [Route("api/v1/[controller]")]
 public class MediaFolderController : Controller
 {

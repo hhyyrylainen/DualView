@@ -342,7 +342,7 @@ public class TagManagerTests : WebTestBase
     {
         AllowBrowserErrors = true;
         var tag = UniqueTag("expanded");
-        var alias = UniqueTag("Super");
+        var alias = UniqueTag("Super/..");
         var savedAlias = alias.ToLowerInvariant();
         await CreateTagAsync(tag);
 
@@ -352,6 +352,7 @@ public class TagManagerTests : WebTestBase
         await CreateForm.GetByLabel("Expands to:").FillAsync("not existing thing");
         await CreateForm.GetByText("Create Super Alias").ClickAsync();
         await Expect(Dialog).ToContainTextAsync("Failed to create tag super alias");
+        await Expect(Dialog).ToContainTextAsync("could not be parsed as a tag");
         await CloseErrorAsync();
         await CreateForm.GetByLabel("Expands to:").FillAsync(tag);
         await CreateForm.GetByText("Create Super Alias").ClickAsync();

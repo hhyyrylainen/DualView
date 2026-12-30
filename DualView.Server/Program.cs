@@ -7,6 +7,7 @@ using Backend.Database;
 using Backend.Plugins;
 using Backend.Services;
 using ImageMagick;
+using Microsoft.AspNetCore.Mvc.Formatters;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -118,7 +119,8 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 
 builder.Services.AddRazorComponents().AddInteractiveWebAssemblyComponents();
 
-builder.Services.AddControllers();
+// Without this null is sent as an empty response, which clients can't read as JSON
+builder.Services.AddControllers(options => options.OutputFormatters.RemoveType<HttpNoContentOutputFormatter>());
 
 builder.Services.AddHttpClient();
 builder.Services.AddScoped<ILegacyDatabaseImporter, LegacyDatabaseImporter>();
