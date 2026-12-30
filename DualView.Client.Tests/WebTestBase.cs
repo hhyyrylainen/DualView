@@ -120,7 +120,7 @@ public abstract class WebTestBase : PageTest
     {
         var testName = Regex.Replace(TestContext.CurrentContext.Test.FullName, "[^A-Za-z0-9.]+", "_");
         var path = Path.Join(AppContext.BaseDirectory, "screenshots", $"{testName}-{name}.png");
-        await (page ?? Page).ScreenshotAsync(new() { Path = path });
+        await (page ?? Page).ScreenshotAsync(new() { Path = path, Animations = ScreenshotAnimations.Disabled });
         await TestContext.Out.WriteLineAsync($"Screenshot: {path}");
     }
 
