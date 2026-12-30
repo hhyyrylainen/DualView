@@ -63,7 +63,15 @@ public sealed class WindowService : IWindowService
 
         var window = PerformWindowCreation(vm, serviceScope);
         if (vm is MediaCollectionWindowViewModel collectionViewModel && collectionViewModel.CollectionId.HasValue)
+        {
             windowRecoveryService.RegisterCollectionWindow(window, collectionViewModel.CollectionId.Value);
+        }
+        else if (vm is AutoTaggingWindowViewModel autoTaggingViewModel &&
+                 (autoTaggingViewModel.TargetMediaId.HasValue || autoTaggingViewModel.TargetCollectionId.HasValue))
+        {
+            windowRecoveryService.RegisterAutoTaggingWindow(window, autoTaggingViewModel.TargetMediaId,
+                autoTaggingViewModel.TargetCollectionId);
+        }
     }
 
     /// <summary>

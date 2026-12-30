@@ -110,6 +110,16 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
     /// </summary>
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(1);
 
+    /// <summary>
+    ///   Collection this window was opened for, or null when tagging a single image
+    /// </summary>
+    public long? TargetCollectionId { get; private set; }
+
+    /// <summary>
+    ///   Media file this window was opened for, or null when tagging a collection
+    /// </summary>
+    public long? TargetMediaId { get; private set; }
+
     public string Title
     {
         get;
@@ -295,6 +305,10 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
         if (databaseService == null)
             return;
 
+        // These need to be set before the first await so that window recovery can read them when the window is shown
+        TargetCollectionId = collectionId;
+        TargetMediaId = null;
+
         onTagsApplied = appliedCallback;
         await RunOnUiThreadAsync(() =>
         {
@@ -372,6 +386,10 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
     {
         if (databaseService == null)
             return;
+
+        // These need to be set before the first await so that window recovery can read them when the window is shown
+        TargetCollectionId = null;
+        TargetMediaId = mediaId;
 
         onTagsApplied = appliedCallback;
         await RunOnUiThreadAsync(() =>

@@ -38,6 +38,9 @@ public sealed class WindowRecoveryService : IWindowRecoveryService, IDisposable
         MediaViewer,
         Collection,
         Singleton,
+
+        // Saved as a number, so new values must be added last
+        AutoTagging,
     }
 
     public WindowRecoveryService(IDataFolderService dataFolderService, IClientDatabaseService databaseService,
@@ -86,6 +89,17 @@ public sealed class WindowRecoveryService : IWindowRecoveryService, IDisposable
             entry.MediaId = mediaId;
             dirty = true;
         }
+    }
+
+    public void RegisterAutoTaggingWindow(Window window, long? mediaId, long? collectionId)
+    {
+        Register(window,
+            new WindowRecoveryEntry
+            {
+                Kind = WindowRecoveryKind.AutoTagging,
+                MediaId = mediaId,
+                CollectionId = collectionId,
+            });
     }
 
     public void RegisterSingletonWindow(Window window, Type viewModelType)
@@ -247,6 +261,28 @@ public sealed class WindowRecoveryService : IWindowRecoveryService, IDisposable
                 var collection = await databaseService.GetCollectionAsync(entry.CollectionId.Value);
                 windowService.ShowWindow<MediaCollectionWindowViewModel>(viewModel =>
                     _ = viewModel.Initialize(entry.CollectionId.Value, collection?.Name));
+                break;
+            }
+            case WindowRecoveryKind.AutoTagging when entry.CollectionId.HasValue:
+            {
+                var collection = await databaseService.GetCollectionAsync(entry.CollectionId.Value);
+                if (collection != null)
+                {
+                    windowService.ShowWindow<AutoTaggingWindowViewModel>(viewModel =>
+                        _ = viewModel.InitializeForCollectionAsync(entry.CollectionId.Value, collection.Name));
+                }
+
+                break;
+            }
+            case WindowRecoveryKind.AutoTagging when entry.MediaId.HasValue:
+            {
+                var media = await databaseService.GetMediaFileAsync(entry.MediaId.Value);
+                if (media != null)
+                {
+                    windowService.ShowWindow<AutoTaggingWindowViewModel>(viewModel =>
+                        _ = viewModel.InitializeForMediaAsync(entry.MediaId.Value));
+                }
+
                 break;
             }
             case WindowRecoveryKind.Singleton when entry.ViewModelType != null:
