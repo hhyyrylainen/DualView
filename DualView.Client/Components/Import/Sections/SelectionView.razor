@@ -1,0 +1,29 @@
+@* Updates its contents when the selection changes, so that the whole section with its images doesn't need to *@
+@implements IDisposable
+
+@ChildContent
+
+@code {
+    [Parameter]
+    [EditorRequired]
+    public required GridSelection Selection { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required RenderFragment ChildContent { get; set; }
+
+    public void Dispose()
+    {
+        Selection.OnChanged -= OnSelectionChanged;
+    }
+
+    protected override void OnInitialized()
+    {
+        Selection.OnChanged += OnSelectionChanged;
+    }
+
+    private void OnSelectionChanged()
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
+}
