@@ -1,0 +1,126 @@
+.collection-view {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+}
+
+.title-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 0.75rem;
+    padding: 0.5rem;
+}
+
+.collection-name {
+    font-size: 1.2rem;
+    font-weight: bold;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.menus {
+    display: flex;
+    gap: 0.4rem;
+    margin-left: auto;
+}
+
+.similarity-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.4rem 0.6rem;
+    margin-bottom: 0.5rem;
+    color: var(--bs-warning-text-emphasis);
+    background-color: var(--bs-warning-bg-subtle);
+}
+
+.similarity-status {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.similarity-bar .btn {
+    flex-shrink: 0;
+}
+
+.options-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 1rem;
+    padding: 0 0.5rem 0.5rem;
+}
+
+.options-bar label {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    white-space: nowrap;
+}
+
+.options-bar .form-check-input {
+    margin: 0;
+}
+
+.options-bar .form-select {
+    width: auto;
+}
+
+.search {
+    flex: 1 1 12rem;
+}
+
+.items {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+}
+
+/* The delay avoids flickering when loading is fast */
+.items-loading {
+    opacity: 0.5;
+    transition: opacity 0.1s 0.2s;
+}
+
+.items-message {
+    position: absolute;
+    top: 2rem;
+    width: 100%;
+    text-align: center;
+}
+
+.bottom-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem 1rem;
+    padding: 0.4rem 0.6rem;
+    background-color: var(--bs-tertiary-bg);
+}
+
+.details {
+    flex: 1 1 16rem;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1rem;
+}
+
+.tags {
+    min-width: 0;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.bottom-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-left: auto;
+}
