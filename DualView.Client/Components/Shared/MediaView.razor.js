@@ -46,6 +46,9 @@ export function createView(container, component) {
         stage.style.width = `${width}px`;
         stage.style.height = `${height}px`;
         stage.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+
+        // For the overlay, as non-scaling-stroke doesn't take the scale of the stage into account
+        stage.style.setProperty("--screen-pixel", `${1 / scale}px`);
         stage.dataset.ready = "";
     }
 

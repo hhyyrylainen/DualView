@@ -270,8 +270,11 @@ else
 
     private async Task ConfirmLeavingAsync(LocationChangingContext context)
     {
-        if (HasChanges && await Dialogs.ShowConfirmation("Discard unsaved changes?",
-            "The changes to this media have not been saved. Discard them?", true) != true)
+        if (!HasChanges || IsCurrentPage(context.TargetLocation))
+            return;
+
+        if (await Dialogs.ShowConfirmation("Discard unsaved changes?",
+                "The changes to this media have not been saved. Discard them?", true) != true)
         {
             context.PreventNavigation();
         }

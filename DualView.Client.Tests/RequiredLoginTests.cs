@@ -23,6 +23,8 @@ public class RequiredLoginTests : LoginTestBase
         // The status of the login is checked before logging in, and browsers log all failed requests
         AllowBrowserErrors = true;
 
+        var video = await Server.Data.CreateCollectionFromFilesAsync(TestData.UniqueName("Login video"),
+            [("video.webm", await TestImage.CreateVideoAsync())]);
         var section = await Server.Data.CreateSectionAsync(TestData.UniqueName("Login"), 2);
         Server.WriteConfiguration("AlwaysRequireLogin: true");
         await Server.RestartAsync();
@@ -43,6 +45,19 @@ public class RequiredLoginTests : LoginTestBase
 
         await OpenAsync($"/view/{Collection.MediaIds[0]}?collection={Collection.Id}");
         await WaitForImageAsync(".viewer img");
+
+        await OpenAsync($"/view/{video.MediaIds[0]}");
+        await Page.WaitForFunctionAsync("() => document.querySelector('.viewer video')?.currentTime > 0");
+
+        await OpenAsync("/upload");
+        await Page.Locator("input[type=file]").SetInputFilesAsync(new FilePayload
+        {
+            Name = "after login.png",
+            MimeType = "image/png",
+            Buffer = Server.Data.CreateUniqueImage(),
+        });
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Upload", Exact = true }).ClickAsync();
+        await Expect(Page.GetByText("Uploaded 1 file")).ToBeVisibleAsync();
 
         await OpenAsync($"/edit/{Collection.MediaIds[0]}");
         await WaitForConnectionAsync();

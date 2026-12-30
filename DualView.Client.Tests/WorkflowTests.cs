@@ -34,6 +34,53 @@ public class WorkflowTests : WebTestBase
     }
 
     [Test]
+    public async Task UploadedImageCanBeImportedAndEdited()
+    {
+        const string thumbnailSize = "() => { const image = document.querySelector('img.thumbnail'); " +
+            "return image?.complete ? image.naturalWidth / image.naturalHeight : 0; }";
+
+        var name = TestData.UniqueName("Whole workflow");
+        await OpenAsync("/upload");
+        await Page.Locator("input[type=file]").SetInputFilesAsync(new FilePayload
+        {
+            Name = "uploaded.png",
+            MimeType = "image/png",
+            Buffer = Data.CreateUniqueImage(200, 100),
+        });
+        await Page.GetByLabel("Upload section name").FillAsync(name);
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Upload", Exact = true }).ClickAsync();
+        await Expect(Page.GetByText("Uploaded 1 file")).ToBeVisibleAsync();
+
+        await OpenAsync("/import");
+        var section = Page.GetByLabel($"Import section {name}");
+        await Expect(section.GetByLabel("Collection name")).ToHaveValueAsync(name);
+        await section.GetByRole(AriaRole.Button, new() { Name = "Import", Exact = true }).ClickAsync();
+        await Expect(section).ToHaveCountAsync(0);
+
+        var (collections, _) = await server.Database.GetMediaFolderContents(MediaFolderInfo.RootFolderId, 0, 10,
+            FolderSortColumn.Name, SortDirection.Ascending, name, true);
+        var collection = collections.Single(c => c.Name == name);
+        await OpenAsync($"/collection/{collection.Id}");
+        await WaitForConnectionAsync();
+        await Page.WaitForFunctionAsync($"() => Math.abs(({thumbnailSize})() - 2) < 0.1");
+
+        // Edited in another tab, where the editor is opened from the viewer
+        await Items.First.DblClickAsync();
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Image", Exact = true }).ClickAsync();
+        var editor = await Context.RunAndWaitForPageAsync(() =>
+            Page.GetByRole(AriaRole.Menuitem, new() { Name = "Edit This..." })
+                .ClickAsync(new() { Modifiers = [KeyboardModifier.ControlOrMeta] }));
+        await editor.GetByLabel("Left", new() { Exact = true }).FillAsync("150", new() { Timeout = 30000 });
+        var saveButton = editor.GetByRole(AriaRole.Button, new() { Name = "Save", Exact = true });
+        await saveButton.ClickAsync();
+        await Expect(saveButton).ToBeDisabledAsync();
+
+        await Expect(Page.Locator("dialog[open]")).ToContainTextAsync("50x100");
+        await Page.Keyboard.PressAsync("Escape");
+        await Page.WaitForFunctionAsync($"() => Math.abs(({thumbnailSize})() - 0.5) < 0.1");
+    }
+
+    [Test]
     public async Task SendingToImportUpdatesImporterInAnotherTab()
     {
         var collection = await Data.CreateCollectionAsync(TestData.UniqueName("Sent"), 3);

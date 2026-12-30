@@ -15,8 +15,6 @@ export function followMouse(box, startX, startY) {
         const x = toPixels(event.clientX - area.left, area.width, width);
         const y = toPixels(event.clientY - area.top, area.height, height);
 
-        updateLineWidth();
-
         for (const rect of box.children) {
             rect.setAttribute("x", Math.min(startX, x));
             rect.setAttribute("y", Math.min(startY, y));
@@ -25,18 +23,8 @@ export function followMouse(box, startX, startY) {
         }
     }
 
-    /**
-     * Keeps the lines equally thick on the screen regardless of the zoom
-     */
-    function updateLineWidth() {
-        const shownWidth = svg.getBoundingClientRect().width;
-        if (shownWidth)
-            box.style.setProperty("--screen-pixel", `${svg.viewBox.baseVal.width / shownWidth}px`);
-    }
-
     return {
         start() {
-            updateLineWidth();
             const view = svg.closest(".media-view");
             view.addEventListener("pointermove", onMove, {signal: abort.signal});
 

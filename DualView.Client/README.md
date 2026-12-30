@@ -169,7 +169,8 @@ Without a selection, items are links that open with a click. With one, a click s
 <MediaView Url="@previewUrl" ViewKey="@($"edit-{MediaId}")" Type="MediaType.Png" ShowCrosshair="true"
            OnImageClicked="p => SetCorner(p.X, p.Y)">
     <Overlay>
-        <rect x="10" y="10" width="50" height="50" fill="none" stroke="red" vector-effect="non-scaling-stroke"/>
+        <rect x="10" y="10" width="50" height="50" fill="none" stroke="red"
+              style="stroke-width: var(--screen-pixel)"/>
     </Overlay>
 </MediaView>
 ```

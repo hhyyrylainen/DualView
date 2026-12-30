@@ -603,7 +603,13 @@ public class MediaEditorTests : WebTestBase
 
     private async Task AssertBoxFollowsAsync(int mouseX, int mouseY, int x, int y, int width, int height)
     {
-        await MoveToAsync(mouseX, mouseY);
+        // The box starts following the mouse slightly after it is visible
+        await Expect(async () =>
+        {
+            await MoveToAsync(mouseX - 1, mouseY);
+            await MoveToAsync(mouseX, mouseY);
+            await Expect(Page.Locator(".box-line")).ToHaveAttributeAsync("x", x.ToString(), new() { Timeout = 200 });
+        }).ToPassAsync(new() { Timeout = 5000 });
 
         foreach (var (name, value) in new[] { ("x", x), ("y", y), ("width", width), ("height", height) })
             await Expect(Page.Locator(".box-line")).ToHaveAttributeAsync(name, value.ToString());

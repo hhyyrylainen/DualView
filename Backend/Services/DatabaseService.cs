@@ -1078,7 +1078,7 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
             throw new InvalidOperationException("Cannot purge non-deleted media");
 
         var settings = await GetAppSettingsAsync();
-        var baseStorage = settings.LocalMediaStorageLocation ?? dataFolderService.GetDataFolderPath();
+        var baseStorage = await MediaImportHandler.GetBaseMediaFolder(this, dataFolderService, settings);
 
         // Delete physical files
         mediaProcessingService.NotifyMediaFileChanged(media, baseStorage);
@@ -1455,7 +1455,9 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
 
     public async Task RestoreMediaFolderAsync(long folderId)
     {
-        var folder = await dbContext.MediaFolders.FindAsync(folderId) ??
+        var folder = await dbContext.MediaFolders
+                         .IgnoreQueryFilters()
+                         .FirstOrDefaultAsync(f => f.Id == folderId) ??
                      throw new ArgumentException("Folder not found");
         folder.IsDeleted = false;
         folder.UpdatedAt = DateTime.UtcNow;

@@ -1,5 +1,4 @@
-/* Two colours, so that this is visible on top of any image. The script sets the size of a pixel, as non-scaling-stroke
-   doesn't notice that MediaView scales its contents. */
+/* Two colours, so that this is visible on top of any image */
 .box-line,
 .box-dashes {
     fill: none;
@@ -7,11 +6,11 @@
 
 .box-line {
     stroke: var(--bs-white);
-    stroke-width: calc(2 * var(--screen-pixel, 1px));
+    stroke-width: calc(2 * var(--screen-pixel));
 }
 
 .box-dashes {
     stroke: var(--bs-black);
-    stroke-width: var(--screen-pixel, 1px);
-    stroke-dasharray: calc(4 * var(--screen-pixel, 1px));
+    stroke-width: var(--screen-pixel);
+    stroke-dasharray: calc(4 * var(--screen-pixel));
 }
