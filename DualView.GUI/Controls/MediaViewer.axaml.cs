@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Numerics;
 using DualView.GUI.ViewModels;
 using Avalonia;
@@ -10,6 +11,7 @@ namespace DualView.GUI.Controls;
 
 public partial class MediaViewer : UserControl
 {
+    private MediaViewerViewModel? subscribedViewModel;
     private bool reportedSize;
 
     private bool middleClickDown;
@@ -37,28 +39,53 @@ public partial class MediaViewer : UserControl
 
     private void OnDataContextChanged(object? sender, EventArgs e)
     {
+        if (subscribedViewModel != null)
+        {
+            subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            subscribedViewModel.OnRequestImageSpacePoint -= ConvertCoordinates;
+            subscribedViewModel.OnRequestBrushPreviewTarget -= ReturnBrushPreviewTarget;
+            subscribedViewModel.OnUpdateRenderHook -= SetRenderHook;
+            subscribedViewModel.OnRequestPanReset -= ResetPan;
+            subscribedViewModel = null;
+        }
+
+        reportedSize = false;
+        MainDisplay.RenderScale = 1;
+        MainDisplay.RenderOffset = new Vector2(0, 0);
+        MainDisplay.RenderHook = null;
+
         if (DataContext is MediaViewerViewModel vm)
         {
-            vm.PropertyChanged += (s, args) =>
-            {
-                if (args.PropertyName == nameof(MediaViewerViewModel.CurrentFrameBitmap))
-                {
-                    // Need to force the custom image control to redraw for animated images to work
-                    // InvalidateVisual();
-                    MainDisplay.InvalidateVisual();
-                }
-                else if (args.PropertyName == nameof(MediaViewerViewModel.MediaToShow))
-                {
-                    // Reset the zoom and pan
-                    MainDisplay.RenderScale = 1;
-                    MainDisplay.RenderOffset = new Vector2(0, 0);
-                }
-            };
-
+            subscribedViewModel = vm;
+            vm.PropertyChanged += OnViewModelPropertyChanged;
             vm.OnRequestImageSpacePoint += ConvertCoordinates;
             vm.OnRequestBrushPreviewTarget += ReturnBrushPreviewTarget;
             vm.OnUpdateRenderHook += SetRenderHook;
             vm.OnRequestPanReset += ResetPan;
+
+            var size = MainDisplay.Bounds;
+            if (size.Width > 0 && size.Height > 0)
+            {
+                vm.ReportDisplaySize(size.Width, size.Height);
+                reportedSize = true;
+            }
+
+            MainDisplay.InvalidateVisual();
+        }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(MediaViewerViewModel.CurrentFrameBitmap))
+        {
+            // Need to force the custom image control to redraw for animated images to work
+            MainDisplay.InvalidateVisual();
+        }
+        else if (args.PropertyName == nameof(MediaViewerViewModel.MediaToShow))
+        {
+            // Reset the zoom and pan
+            MainDisplay.RenderScale = 1;
+            MainDisplay.RenderOffset = new Vector2(0, 0);
         }
     }
 
