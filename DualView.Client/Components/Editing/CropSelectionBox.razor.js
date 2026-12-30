@@ -2,6 +2,16 @@
  * Moves a corner of the box with the mouse. Rendering the component on each movement would be slow.
  */
 export function followMouse(box, startX, startY) {
+    // The second corner may have been clicked before this script was loaded
+    if (!box) {
+        return {
+            start() {
+            },
+            dispose() {
+            },
+        };
+    }
+
     const abort = new AbortController();
     const svg = box.ownerSVGElement;
 
