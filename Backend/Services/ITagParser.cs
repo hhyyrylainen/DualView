@@ -15,6 +15,15 @@ public interface ITagParser
     public Task<AppliedTag?> ParseTag(string tagString);
 
     /// <summary>
+    ///   Parses many candidate tag strings in a single batch using an in-memory lookup snapshot.
+    ///   Returns only entries that successfully parsed, keyed by the input tag string.
+    /// </summary>
+    /// <param name="tagStrings">Candidate tag strings to parse</param>
+    /// <param name="tryUnderscoreAsSpace">When true, retries unparseable inputs with '_' replaced by ' '</param>
+    public Task<Dictionary<string, AppliedTag>> ParseTagsBatchAsync(IReadOnlyCollection<string> tagStrings,
+        bool tryUnderscoreAsSpace = false);
+
+    /// <summary>
     ///   Finds a tag by name or alias.
     /// </summary>
     public Task<Tag?> FindTag(string name);

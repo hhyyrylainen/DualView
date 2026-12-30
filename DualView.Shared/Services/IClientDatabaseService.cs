@@ -67,6 +67,8 @@ public interface IClientDatabaseService : IDatabaseCommonService
     public Task<List<AppliedTagDTO>> GetCollectionAppliedTagsAsync(long collectionId);
     public Task<List<AppliedTagDTO>> GetUploadSectionAppliedTagsAsync(long sectionId);
     public Task<AppliedTagDTO?> ParseTagAsync(string tag);
+    public Task<Dictionary<string, AppliedTagDTO>> ParseTagsBatchAsync(List<string> tags,
+        bool tryUnderscoreAsSpace = false);
     public Task<List<string>> GetTagSuggestionsAsync(string search, int maxCount = 100);
 
     // Tag search

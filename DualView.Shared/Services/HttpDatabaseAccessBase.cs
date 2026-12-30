@@ -664,6 +664,24 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
             $"api/v1/tag/parse?tag={Uri.EscapeDataString(tag)}");
     }
 
+    public async Task<Dictionary<string, AppliedTagDTO>> ParseTagsBatchAsync(List<string> tags,
+        bool tryUnderscoreAsSpace = false)
+    {
+        if (tags.Count == 0)
+            return new Dictionary<string, AppliedTagDTO>(StringComparer.OrdinalIgnoreCase);
+
+        var response = await HttpClient.PostAsJsonAsync("api/v1/tag/parseBatch",
+            new ParseTagsBatchRequest
+            {
+                Tags = tags,
+                TryUnderscoreAsSpace = tryUnderscoreAsSpace,
+            });
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
+
+        return await response.Content.ReadFromJsonAsync<Dictionary<string, AppliedTagDTO>>() ??
+               new Dictionary<string, AppliedTagDTO>(StringComparer.OrdinalIgnoreCase);
+    }
+
     public async Task<List<string>> GetTagSuggestionsAsync(string search, int maxCount = 100)
     {
         return await HttpClient.GetFromJsonAsync<List<string>>(

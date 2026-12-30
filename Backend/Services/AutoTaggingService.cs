@@ -323,11 +323,21 @@ public class AutoTaggingService : IAutoTaggingService
         var seenParsed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var seenUnparseable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        var batchParsed = await tagParser.ParseTagsBatchAsync(candidates, tryUnderscoreAsSpace: true);
+
         foreach (var candidate in candidates)
         {
-            var parsed = await tagParser.ParseTag(candidate);
-            if (parsed == null && candidate.Contains('_'))
-                parsed = await tagParser.ParseTag(candidate.Replace('_', ' '));
+            AppliedTag? parsed;
+            if (batchParsed != null)
+            {
+                batchParsed.TryGetValue(candidate, out parsed);
+            }
+            else
+            {
+                parsed = await tagParser.ParseTag(candidate);
+                if (parsed == null && candidate.Contains('_'))
+                    parsed = await tagParser.ParseTag(candidate.Replace('_', ' '));
+            }
 
             if (parsed != null)
             {

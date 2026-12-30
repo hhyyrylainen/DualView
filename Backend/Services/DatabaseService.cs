@@ -3154,6 +3154,55 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
         return superAlias?.Expanded;
     }
 
+    public async Task<TagParseLookupData> GetTagParseLookupDataAsync()
+    {
+        var tags = await dbContext.Tags.AsNoTracking().ToListAsync();
+        var aliases = await dbContext.TagAliases.AsNoTracking().ToListAsync();
+        var modifiers = await dbContext.TagModifiers.AsNoTracking().ToListAsync();
+        var superAliases = await dbContext.TagSuperAliases.AsNoTracking().ToListAsync();
+        var breakRules = await dbContext.TagBreakRules.AsNoTracking()
+            .Include(r => r.Modifiers)
+            .ToListAsync();
+
+        var tagsById = new Dictionary<long, Tag>(tags.Count);
+        var tagsByNameOrAlias = new Dictionary<string, Tag>(tags.Count + aliases.Count,
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (var tag in tags)
+        {
+            tagsById[tag.Id] = tag;
+            tagsByNameOrAlias[tag.Name] = tag;
+        }
+
+        // Exact tag names take priority over aliases, matching GetTagByNameOrAliasAsync
+        foreach (var alias in aliases)
+        {
+            if (tagsById.TryGetValue(alias.TagId, out var targetTag))
+                tagsByNameOrAlias.TryAdd(alias.Name, targetTag);
+        }
+
+        var modifiersByName = new Dictionary<string, TagModifier>(modifiers.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var modifier in modifiers)
+            modifiersByName[modifier.Name] = modifier;
+
+        var superAliasesByAlias = new Dictionary<string, string>(superAliases.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var superAlias in superAliases)
+            superAliasesByAlias[superAlias.Alias] = superAlias.Expanded;
+
+        var breakRulesByString = new Dictionary<string, TagBreakRule>(breakRules.Count,
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var breakRule in breakRules)
+        {
+            if (tagsById.TryGetValue(breakRule.ActualTagId, out var actualTag))
+                breakRule.ActualTag = actualTag;
+
+            breakRulesByString[breakRule.TagString] = breakRule;
+        }
+
+        return new TagParseLookupData(tagsById, tagsByNameOrAlias, modifiersByName, superAliasesByAlias,
+            breakRulesByString);
+    }
+
     public async Task<List<string>> SelectTagNamesWildcardAsync(string pattern, int maxCount = 50)
     {
         pattern = pattern.ToLowerInvariant();
@@ -3511,6 +3560,17 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
     async Task<AppliedTagDTO?> IClientDatabaseService.ParseTagAsync(string tag)
     {
         return (await new TagParser(this).ParseTag(tag))?.GetDTO();
+    }
+
+    async Task<Dictionary<string, AppliedTagDTO>> IClientDatabaseService.ParseTagsBatchAsync(List<string> tags,
+        bool tryUnderscoreAsSpace)
+    {
+        var parsed = await new TagParser(this).ParseTagsBatchAsync(tags, tryUnderscoreAsSpace);
+        var result = new Dictionary<string, AppliedTagDTO>(parsed.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in parsed)
+            result[pair.Key] = pair.Value.GetDTO();
+
+        return result;
     }
 
     async Task<List<string>> IClientDatabaseService.GetTagSuggestionsAsync(string search, int maxCount)

@@ -353,4 +353,198 @@ public class TagParser : ITagParser
 
         return null;
     }
+
+    private static AppliedTag? ParseTagFromLookup(string tagString, TagParseLookupData lookup,
+        Dictionary<string, AppliedTag?> cache, HashSet<string> activeStrings)
+    {
+        var str = tagString.Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(str))
+            return null;
+
+        if (cache.TryGetValue(str, out var cached))
+            return cached;
+
+        if (!activeStrings.Add(str))
+            return null;
+
+        try
+        {
+            AppliedTag? result = null;
+
+            // 1. Exact match (Tags/Aliases)
+            if (lookup.TagsByNameOrAlias.TryGetValue(str, out var existingTag))
+            {
+                result = new AppliedTag(existingTag.Id)
+                {
+                    Tag = existingTag,
+                };
+            }
+            // 2. Super aliases
+            else if (lookup.SuperAliasesByAlias.TryGetValue(str, out var expanded) &&
+                     !string.IsNullOrEmpty(expanded))
+            {
+                result = ParseTagFromLookup(expanded, lookup, cache, activeStrings);
+            }
+            else
+            {
+                // 3. Modifiers
+                result = ParseTagWithOnlyModifiersFromLookup(str, lookup);
+
+                // 4. Composites
+                result ??= ParseTagWithCompositeFromLookup(str, lookup, cache, activeStrings);
+
+                // 5. Break rules
+                if (result == null && lookup.BreakRulesByString.TryGetValue(str, out var breakRule))
+                {
+                    lookup.TagsById.TryGetValue(breakRule.ActualTagId, out var actualTag);
+                    var applied = new AppliedTag(breakRule.ActualTagId)
+                    {
+                        Tag = actualTag ?? breakRule.ActualTag,
+                    };
+                    foreach (var mod in breakRule.Modifiers)
+                        applied.Modifiers.Add(mod);
+
+                    result = applied;
+                }
+
+                // 6. Retry without a trailing 's' or ')'
+                if (result == null && str.Length > 1 && str[^1] is 's' or ')')
+                {
+                    result = ParseTagFromLookup(str[..^1], lookup, cache, activeStrings);
+                }
+            }
+
+            cache[str] = result;
+            return result;
+        }
+        finally
+        {
+            activeStrings.Remove(str);
+        }
+    }
+
+    private static AppliedTag? ParseTagWithOnlyModifiersFromLookup(string str, TagParseLookupData lookup)
+    {
+        var words = str.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length < 2)
+            return null;
+
+        for (var tagStart = 1; tagStart < words.Length; ++tagStart)
+        {
+            // Suffix as tag, prefix as modifiers
+            var tagCandidate = JoinWords(words, tagStart, words.Length - tagStart);
+            if (lookup.TagsByNameOrAlias.TryGetValue(tagCandidate, out var tag))
+            {
+                var modifiers = ParseModifierSequenceFromLookup(words, 0, tagStart, lookup);
+                if (modifiers != null)
+                {
+                    var applied = new AppliedTag(tag.Id)
+                    {
+                        Tag = tag,
+                    };
+                    foreach (var mod in modifiers)
+                        applied.Modifiers.Add(mod);
+
+                    return applied;
+                }
+            }
+
+            // Prefix as tag, suffix as modifiers
+            var tagEnd = tagStart + 1;
+            tagCandidate = JoinWords(words, 0, tagEnd);
+            if (lookup.TagsByNameOrAlias.TryGetValue(tagCandidate, out tag))
+            {
+                var modifiers = ParseModifierSequenceFromLookup(words, tagEnd, words.Length - tagEnd, lookup);
+                if (modifiers != null)
+                {
+                    var applied = new AppliedTag(tag.Id)
+                    {
+                        Tag = tag,
+                    };
+                    foreach (var mod in modifiers)
+                        applied.Modifiers.Add(mod);
+
+                    return applied;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static List<TagModifier>? ParseModifierSequenceFromLookup(string[] words, int start, int count,
+        TagParseLookupData lookup)
+    {
+        if (count == 0)
+            return [];
+
+        for (var modifierWordCount = count; modifierWordCount > 0; --modifierWordCount)
+        {
+            var modifierName = JoinWords(words, start, modifierWordCount);
+            if (!lookup.ModifiersByName.TryGetValue(modifierName, out var modifier))
+                continue;
+
+            var remainingModifiers = ParseModifierSequenceFromLookup(words, start + modifierWordCount,
+                count - modifierWordCount, lookup);
+            if (remainingModifiers == null)
+                continue;
+
+            remainingModifiers.Insert(0, modifier);
+            return remainingModifiers;
+        }
+
+        return null;
+    }
+
+    private static AppliedTag? ParseTagWithCompositeFromLookup(string str, TagParseLookupData lookup,
+        Dictionary<string, AppliedTag?> cache, HashSet<string> activeStrings)
+    {
+        var words = str.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length < 3)
+            return null;
+
+        for (var i = 1; i < words.Length - 1; ++i)
+        {
+            var leftStr = JoinWords(words, 0, i);
+            var rightStr = JoinWords(words, i + 1, words.Length - i - 1);
+            var middle = words[i];
+
+            var left = ParseTagFromLookup(leftStr, lookup, cache, activeStrings);
+            if (left == null)
+                continue;
+
+            var right = ParseTagFromLookup(rightStr, lookup, cache, activeStrings);
+            if (right == null)
+                continue;
+
+            var combined = CloneAppliedTag(left);
+            combined.CombinedWith = CloneAppliedTag(right);
+            combined.CombineWord = middle;
+            return combined;
+        }
+
+        return null;
+    }
+
+    private static string JoinWords(string[] words, int start, int count)
+    {
+        return count == 1 ? words[start] : string.Join(' ', words, start, count);
+    }
+
+    private static AppliedTag CloneAppliedTag(AppliedTag source)
+    {
+        var clone = new AppliedTag(source.TagId)
+        {
+            Id = source.Id,
+            Tag = source.Tag,
+            CombinedWithId = source.CombinedWithId,
+            CombineWord = source.CombineWord,
+            CombinedWith = source.CombinedWith != null ? CloneAppliedTag(source.CombinedWith) : null,
+        };
+
+        foreach (var modifier in source.Modifiers)
+            clone.Modifiers.Add(modifier);
+
+        return clone;
+    }
 }

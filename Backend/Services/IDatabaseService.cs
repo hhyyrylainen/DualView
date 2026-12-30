@@ -163,6 +163,7 @@ public interface IDatabaseService : IDatabaseCommonService, IDisposable
     public Task<Tag?> GetTagByNameOrAliasAsync(string name);
     public Task<TagBreakRule?> GetTagBreakRuleByStrAsync(string str);
     public Task<string?> GetTagSuperAliasAsync(string alias);
+    public Task<TagParseLookupData> GetTagParseLookupDataAsync();
 
     public Task<List<Tag>> SearchTagsWildcardAsync(string search);
     public Task<List<string>> SelectTagNamesWildcardAsync(string pattern, int maxCount = 50);

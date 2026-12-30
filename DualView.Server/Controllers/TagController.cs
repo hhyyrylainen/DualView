@@ -60,6 +60,19 @@ public class TagController : Controller
         return parsed == null ? Json(null) : await CreateDTO(parsed);
     }
 
+    [HttpPost("parseBatch")]
+    public async Task<ActionResult<Dictionary<string, AppliedTagDTO>>> ParseBatch(
+        [FromBody] ParseTagsBatchRequest request)
+    {
+        var parsed = await tagParser.ParseTagsBatchAsync(request.Tags, request.TryUnderscoreAsSpace);
+        var result = new Dictionary<string, AppliedTagDTO>(parsed.Count, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var pair in parsed)
+            result[pair.Key] = await CreateDTO(pair.Value);
+
+        return result;
+    }
+
     [HttpGet("suggestions")]
     public async Task<ActionResult<List<string>>> Suggestions([Required] [FromQuery] string search,
         [FromQuery] int maxCount = 100)
@@ -140,8 +153,7 @@ public class TagController : Controller
     {
         var result = appliedTag.GetDTO();
 
-        // TODO: check if this is necessary (i.e. TagParser doesn't resolve this)
-        result.Tag = (await databaseService.GetTagAsync(appliedTag.TagId))?.GetDTO();
+        result.Tag ??= (await databaseService.GetTagAsync(appliedTag.TagId))?.GetDTO();
         if (appliedTag.CombinedWith != null)
             result.CombinedWith = await CreateDTO(appliedTag.CombinedWith);
         return result;

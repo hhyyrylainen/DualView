@@ -46,3 +46,11 @@ public class QuickCreateTagRequest
     [Required]
     public QuickTagType Type { get; set; }
 }
+
+public class ParseTagsBatchRequest
+{
+    [Required]
+    public List<string> Tags { get; set; } = new();
+
+    public bool TryUnderscoreAsSpace { get; set; }
+}
