@@ -243,8 +243,7 @@
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate x:DataType="vm:AutoTagPendingTagViewModel">
                                                         <Border Classes="pending-tag"
-                                                                ToolTip.Tip="{Binding ToolTipText}"
-                                                                PointerPressed="OnPendingTagPointerPressed">
+                                                                ToolTip.Tip="{Binding ToolTipText}">
                                                             <StackPanel Orientation="Horizontal">
                                                                 <TextBlock Text="{Binding Text}"
                                                                            VerticalAlignment="Center"

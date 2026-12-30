@@ -14,12 +14,51 @@ public partial class AutoTaggingWindow : Window
 {
     private ScrollViewer? itemsScrollViewer;
     private ItemsPresenter? visibleItemsPresenter;
+    private bool suppressNextRightRelease;
 
     public AutoTaggingWindow()
     {
         InitializeComponent();
         AddHandler(KeyDownEvent, OnHandledKeyDown, RoutingStrategies.Bubble, true);
+        AddHandler(PointerPressedEvent, OnWindowPointerPressed, RoutingStrategies.Tunnel, true);
+        AddHandler(PointerReleasedEvent, OnWindowPointerReleased, RoutingStrategies.Tunnel, true);
+        AddHandler(RightTappedEvent, OnWindowRightTapped, RoutingStrategies.Bubble, true);
         VisibleItemsControl.TemplateApplied += OnVisibleItemsTemplateApplied;
+    }
+
+    internal static AutoTagPendingTagViewModel? FindPendingTagViewModel(object? source)
+    {
+        if (source is Visual visual)
+        {
+            var current = visual;
+            while (current != null)
+            {
+                if (current is StyledElement { DataContext: AutoTagPendingTagViewModel pendingTag })
+                    return pendingTag;
+
+                if (current is ContentPresenter { Content: AutoTagPendingTagViewModel contentTag })
+                    return contentTag;
+
+                current = current.GetVisualParent();
+            }
+        }
+
+        if (source is StyledElement styled)
+        {
+            var currentStyled = styled;
+            while (currentStyled != null)
+            {
+                if (currentStyled.DataContext is AutoTagPendingTagViewModel pendingTag)
+                    return pendingTag;
+
+                if (currentStyled is ContentPresenter { Content: AutoTagPendingTagViewModel contentTag })
+                    return contentTag;
+
+                currentStyled = currentStyled.Parent;
+            }
+        }
+
+        return null;
     }
 
     protected override void OnDataContextChanged(EventArgs e)
@@ -77,10 +116,50 @@ public partial class AutoTaggingWindow : Window
         e.Handled = true;
     }
 
-    private void OnPendingTagPointerPressed(object? sender, PointerPressedEventArgs e)
+    private void OnWindowPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (e.GetCurrentPoint(this).Properties.IsRightButtonPressed &&
-            sender is Control { DataContext: AutoTagPendingTagViewModel pendingTag })
+        var properties = e.Properties;
+        if (!properties.IsRightButtonPressed &&
+            properties.PointerUpdateKind != PointerUpdateKind.RightButtonPressed)
+        {
+            return;
+        }
+
+        var pendingTag = FindPendingTagViewModel(e.Source) ??
+                         FindPendingTagViewModel(this.InputHitTest(e.GetPosition(this)));
+        if (pendingTag != null)
+        {
+            suppressNextRightRelease = true;
+            pendingTag.Remove();
+            e.Handled = true;
+        }
+    }
+
+    private void OnWindowPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!suppressNextRightRelease)
+            return;
+
+        if (e.InitialPressMouseButton == MouseButton.Right ||
+            e.Properties.PointerUpdateKind == PointerUpdateKind.RightButtonReleased)
+        {
+            suppressNextRightRelease = false;
+            e.Handled = true;
+        }
+    }
+
+    private void OnWindowRightTapped(object? sender, TappedEventArgs e)
+    {
+        if (suppressNextRightRelease)
+        {
+            suppressNextRightRelease = false;
+            e.Handled = true;
+            return;
+        }
+
+        var pendingTag = FindPendingTagViewModel(e.Source) ??
+                         FindPendingTagViewModel(this.InputHitTest(e.GetPosition(this)));
+        if (pendingTag != null)
         {
             pendingTag.Remove();
             e.Handled = true;
