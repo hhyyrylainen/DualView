@@ -1,0 +1,235 @@
+@* Common parts of the super alias and modifier tabs *@
+@inherits LiveComponentBase
+
+<PanelLayout Location="Location" OnLocationChanged="OnLocationChanged" GetUrl="GetUrl" Items="FindMatches()"
+             SearchLabel="@($"Search {PluralTitle}")" ListLabel="@($"Found {PluralTitle}")"
+             Placeholder="@Placeholder">
+    @if (editState != null || missing)
+    {
+        <FormCard @key="Location.Selected" Title="@($"Edit {Title}")" Working="saving" Missing="missing"
+                  HasNewer="editState?.Newer != null" OnUseNewer="() => editState?.UseNewer()">
+            @if (editState != null)
+            {
+                <NamedTextFields @bind-Value="editState.Current" NameLabel="@NameLabel" TextLabel="@TextLabel"/>
+                <button type="button" class="btn btn-primary btn-sm align-self-end"
+                        disabled="@(!editState.HasChanges)" @onclick="SaveEdited">
+                    Save Changes
+                </button>
+            }
+        </FormCard>
+    }
+
+    <FormCard Title="@($"Create New {Title}")" Working="creating">
+        <NamedTextFields @bind-Value="newItem" NameLabel="@NameLabel" TextLabel="@TextLabel"/>
+        <button type="button" class="btn btn-primary btn-sm align-self-end"
+                disabled="@string.IsNullOrWhiteSpace(newItem.Name)" @onclick="CreateNew">
+            Create @Title
+        </button>
+    </FormCard>
+</PanelLayout>
+
+@code {
+    private List<NamedTextItem>? items;
+    private NamedText newItem = NamedText.Empty;
+    private EditState<NamedText>? editState;
+    private string? shownKey;
+    private bool missing;
+    private bool creating;
+    private bool saving;
+    private int loadVersion;
+
+    [Parameter]
+    [EditorRequired]
+    public required PanelLocation Location { get; set; }
+
+    [Parameter]
+    public EventCallback<PanelLocation> OnLocationChanged { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required Func<PanelLocation, string> GetUrl { get; set; }
+
+    /// <summary>
+    ///   Loads all items. There are few enough of them for this.
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public required Func<Task<List<NamedTextItem>>> Load { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required Func<NamedText, Task> Create { get; set; }
+
+    /// <summary>
+    ///   Saves changes to the item with the key
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public required Func<string, NamedText, Task> Save { get; set; }
+
+    /// <summary>
+    ///   Set when saving can change the key of an item
+    /// </summary>
+    [Parameter]
+    public bool DeselectAfterSave { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required string Title { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required string PluralTitle { get; set; }
+
+    /// <summary>
+    ///   What to call this in errors
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public required string ErrorName { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required string NameLabel { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required string TextLabel { get; set; }
+
+    [Parameter]
+    public string? Placeholder { get; set; }
+
+    /// <summary>
+    ///   Loads everything again, but keeps unsaved changes
+    /// </summary>
+    public async Task ReloadAsync()
+    {
+        await LoadItems();
+        StateHasChanged();
+    }
+
+    protected override Task RefreshAsync()
+    {
+        return LoadItems();
+    }
+
+    protected override Task OnInitializedAsync()
+    {
+        return TryAsync($"Failed to load {ErrorName} list", LoadItems);
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (shownKey == Location.Selected)
+            return;
+
+        shownKey = Location.Selected;
+        editState = null;
+        UpdateEdited();
+    }
+
+    private async Task LoadItems()
+    {
+        var version = ++loadVersion;
+        var loaded = await Load();
+
+        if (version != loadVersion)
+            return;
+
+        items = loaded;
+
+        // Partially saved changes would look like they were made by someone else
+        if (!saving)
+            UpdateEdited();
+    }
+
+    private void UpdateEdited()
+    {
+        if (items == null)
+            return;
+
+        var latest = items.FirstOrDefault(i => i.Key == shownKey)?.Data;
+        missing = shownKey != null && latest == null;
+
+        if (latest == null)
+        {
+            // Unsaved text is kept so that it can still be copied
+            if (editState is { HasChanges: false })
+                editState = null;
+        }
+        else if (editState == null)
+        {
+            editState = new EditState<NamedText>(latest);
+        }
+        else
+        {
+            editState.Update(latest);
+        }
+    }
+
+    private List<(string Key, string Name)>? FindMatches()
+    {
+        var search = Location.Search?.Trim() ?? string.Empty;
+
+        return items?
+            .Where(i => i.Data.Name.Contains(search, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(i => i.Data.Name.IndexOf(search, StringComparison.OrdinalIgnoreCase))
+            .ThenBy(i => i.Data.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(i => (i.Key, i.Data.Name))
+            .ToList();
+    }
+
+    private async Task CreateNew()
+    {
+        if (creating)
+            return;
+
+        creating = true;
+        try
+        {
+            await TryAsync($"Failed to create {ErrorName}", async () =>
+            {
+                await Create(newItem);
+                newItem = NamedText.Empty;
+                await LoadItems();
+            });
+        }
+        finally
+        {
+            creating = false;
+        }
+    }
+
+    private async Task SaveEdited()
+    {
+        if (saving || editState == null || shownKey == null)
+            return;
+
+        var key = shownKey;
+        var saved = editState;
+        saving = true;
+        try
+        {
+            await TryAsync($"Failed to save {ErrorName}", async () =>
+            {
+                await Save(key, saved.Current);
+
+                // The user may have already selected something else
+                if (editState == saved)
+                {
+                    editState = null;
+
+                    if (DeselectAfterSave)
+                        await OnLocationChanged.InvokeAsync(Location with { Selected = null });
+                }
+            });
+        }
+        finally
+        {
+            saving = false;
+        }
+
+        // Also gets the changes that were ignored during the saving
+        await TryAsync("Failed to refresh", LoadItems);
+    }
+}

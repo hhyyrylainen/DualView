@@ -1,0 +1,10 @@
+.form-row {
+    display: grid;
+    grid-template-columns: 6rem minmax(0, 1fr);
+    align-items: start;
+    gap: 0.5rem;
+}
+
+.form-row > label {
+    padding-top: 0.25rem;
+}

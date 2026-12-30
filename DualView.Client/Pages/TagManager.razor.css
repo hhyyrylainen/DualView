@@ -1,0 +1,15 @@
+.tag-manager {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+}
+
+.tag-manager-tabs {
+    padding: 0.4rem 0.5rem 0;
+}
+
+.tag-manager-tab {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+}

@@ -1,0 +1,44 @@
+@inherits LiveComponentBase
+
+<NamedTextPanel @ref="panel" Location="Location" OnLocationChanged="OnLocationChanged" GetUrl="GetUrl" Load="Load"
+                Create="d => Database.CreateTagSuperAliasAsync(d.Name, d.Text)"
+                Save="(key, d) => Database.UpdateTagSuperAliasAsync(key, d.Name, d.Text)" DeselectAfterSave="true"
+                Title="Super Alias" PluralTitle="Super Aliases" ErrorName="tag super alias" NameLabel="Alias:"
+                TextLabel="Expands to:" Placeholder="Enter super alias..."/>
+
+@code {
+    private NamedTextPanel? panel;
+
+    [Parameter]
+    [EditorRequired]
+    public required PanelLocation Location { get; set; }
+
+    [Parameter]
+    public EventCallback<PanelLocation> OnLocationChanged { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required Func<PanelLocation, string> GetUrl { get; set; }
+
+    protected override void Subscribe()
+    {
+        // This is also used for super aliases
+        SignalR.OnTagsUpdated += OnTagsUpdated;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnTagsUpdated -= OnTagsUpdated;
+    }
+
+    private async Task<List<NamedTextItem>> Load()
+    {
+        var aliases = await Database.GetAllTagSuperAliasesAsync();
+        return aliases.Select(a => new NamedTextItem(a.Alias, new NamedText(a.Alias, a.Expanded))).ToList();
+    }
+
+    private void OnTagsUpdated()
+    {
+        RunInBackground("Failed to refresh super aliases", () => panel?.ReloadAsync() ?? Task.CompletedTask);
+    }
+}
