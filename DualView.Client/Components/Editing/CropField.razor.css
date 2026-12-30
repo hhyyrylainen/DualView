@@ -1,0 +1,10 @@
+.crop-field {
+    display: grid;
+    grid-template-columns: 1fr 6rem;
+    align-items: center;
+    column-gap: 0.5rem;
+}
+
+.form-range {
+    grid-column: 1 / -1;
+}

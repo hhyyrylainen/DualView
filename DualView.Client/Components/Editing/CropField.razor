@@ -1,0 +1,66 @@
+@* A slider and a number field for the same value *@
+
+<div class="crop-field">
+    <label for="@id">@Label</label>
+    <input id="@id" type="number" class="form-control form-control-sm" autocomplete="off" min="0" max="@Max"
+           value="@text" @oninput="OnTextInput" @onchange="ShowValue"/>
+    <input type="range" class="form-range" aria-label="@($"{Label} slider")" min="0" max="@Max" value="@Value"
+           @oninput="OnSliderInput"/>
+</div>
+
+@code {
+    private readonly string id = $"crop-{Guid.NewGuid():N}";
+
+    private string text = "0";
+    private int lastValue;
+
+    [Parameter]
+    [EditorRequired]
+    public required string Label { get; set; }
+
+    [Parameter]
+    public int Value { get; set; }
+
+    [Parameter]
+    public EventCallback<int> ValueChanged { get; set; }
+
+    [Parameter]
+    public int Max { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        // The text must not change while it is being written, for example when it is empty
+        if (Value != lastValue)
+            ShowValue();
+    }
+
+    private Task OnTextInput(ChangeEventArgs e)
+    {
+        text = e.Value as string ?? string.Empty;
+        return int.TryParse(text, out var number) ? ReportAsync(number) : Task.CompletedTask;
+    }
+
+    private Task OnSliderInput(ChangeEventArgs e)
+    {
+        if (!int.TryParse(e.Value as string, out var number))
+            return Task.CompletedTask;
+
+        text = number.ToString();
+        return ReportAsync(number);
+    }
+
+    private Task ReportAsync(int number)
+    {
+        lastValue = Math.Clamp(number, 0, Max);
+        return lastValue == Value ? Task.CompletedTask : ValueChanged.InvokeAsync(lastValue);
+    }
+
+    /// <summary>
+    ///   Replaces text that isn't a valid number
+    /// </summary>
+    private void ShowValue()
+    {
+        lastValue = Value;
+        text = Value.ToString();
+    }
+}
