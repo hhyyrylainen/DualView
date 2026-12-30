@@ -320,13 +320,8 @@ public sealed class MediaCollectionWindowViewModel : ViewModelBase, IDisposable
             return;
 
         var targetIndex = CollectionItems.IndexOf(target) + (insertAfter ? 1 : 0);
-        targetIndex -= CollectionItems.Take(targetIndex).Count(movedItems.Contains);
-        foreach (var item in movedItems)
-            CollectionItems.Remove(item);
-
-        targetIndex = Math.Clamp(targetIndex, 0, CollectionItems.Count);
-        for (var index = 0; index < movedItems.Count; ++index)
-            CollectionItems.Insert(targetIndex + index, movedItems[index]);
+        ListOrderUtils.ApplyOrder(CollectionItems,
+            ListOrderUtils.MoveItems(CollectionItems, movedItems.Contains, targetIndex));
 
         HasUnsavedOrderChanges = true;
     }

@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using DualView.GUI.ViewModels;
+using DualView.Shared.Utils;
 
 namespace DualView.GUI.Views;
 
@@ -86,12 +87,9 @@ public partial class UploadWindow : Window
 
         // Handle shift selection of items
         var entryIndex = vm.FilesToUpload.IndexOf(entry);
-        var startIndex = entryIndex - 1;
-        while (startIndex >= 0 && !vm.FilesToUpload[startIndex].IsSelected)
-            --startIndex;
-
-        ++startIndex;
-        for (var index = startIndex; index <= entryIndex; ++index)
+        var (first, last) = SelectionRangeUtils.GetBackwardsRange(vm.FilesToUpload.Count, entryIndex,
+            index => vm.FilesToUpload[index].IsSelected);
+        for (var index = first; index <= last; ++index)
             vm.FilesToUpload[index].IsSelected = true;
     }
 

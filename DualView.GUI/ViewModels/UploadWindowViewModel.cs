@@ -9,6 +9,7 @@ using DualView.GUI.Models;
 using DualView.GUI.Services;
 using DualView.Shared.Models.Enums;
 using DualView.Shared.Services;
+using DualView.Shared.Utils;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -193,27 +194,8 @@ public class UploadWindowViewModel : ViewModelBase, IDisposable
 
     public void ReverseItems()
     {
-        var selectedFiles = FilesToUpload.Where(file => file.IsSelected).ToList();
-        if (selectedFiles.Count == 0 || selectedFiles.Count == FilesToUpload.Count)
-        {
-            var reversedFiles = FilesToUpload.Reverse().ToList();
-            for (var index = 0; index < reversedFiles.Count; ++index)
-                FilesToUpload.Move(FilesToUpload.IndexOf(reversedFiles[index]), index);
-
-            return;
-        }
-
-        var reversedSelectedFiles = selectedFiles.AsEnumerable().Reverse().ToList();
-        var selectedIndex = 0;
-        for (var index = 0; index < FilesToUpload.Count; ++index)
-        {
-            if (!FilesToUpload[index].IsSelected)
-                continue;
-
-            var replacement = reversedSelectedFiles[selectedIndex++];
-            var currentIndex = FilesToUpload.IndexOf(replacement);
-            FilesToUpload.Move(currentIndex, index);
-        }
+        ListOrderUtils.ApplyOrder(FilesToUpload,
+            ListOrderUtils.ReverseItems(FilesToUpload, file => file.IsSelected));
     }
 
     public void OpenImportsWindow()
