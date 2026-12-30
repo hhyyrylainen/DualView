@@ -1,7 +1,5 @@
-using System.Net;
-using System.Net.Sockets;
-using System.Threading.RateLimiting;
 using Backend.Services;
+using DualView.Server.Services;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
@@ -14,12 +12,8 @@ namespace DualView.Server.Security;
 /// </summary>
 public static class WebLoginSetup
 {
-    public const string LoginRateLimit = "login";
-
     private const string CookieName = "DualViewLogin";
     private const string KeysFolder = "login-keys";
-    private const int LoginAttemptsPerMinute = 10;
-    private const int TotalLoginAttemptsPerMinute = 100;
     private static readonly TimeSpan LoginLifetime = TimeSpan.FromDays(180);
 
     private static readonly string[] APIPrefixes = ["/api", "/hubs"];
@@ -29,6 +23,7 @@ public static class WebLoginSetup
         services.AddHttpContextAccessor();
         services.AddSingleton<IWebLoginService, WebLoginService>();
         services.AddSingleton<IAuthorizationHandler, LocalOrLoggedInHandler>();
+        services.AddSingleton<LoginRateLimiter>();
 
         // These are stored to keep logins working after a server restart
         services.AddDataProtection()
@@ -66,18 +61,6 @@ public static class WebLoginSetup
         services.AddAuthorizationBuilder()
             .SetDefaultPolicy(policy)
             .SetFallbackPolicy(policy);
-
-        // The address of the browser is not reliable if a proxy is configured incorrectly, so there is also a limit for
-        // everyone together
-        var totalLimiter = CreateLoginLimiter(TotalLoginAttemptsPerMinute);
-
-        services.AddRateLimiter(options =>
-        {
-            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            options.AddPolicy(LoginRateLimit, context => RateLimitPartition.Get(
-                GetRateLimitAddress(GetClientAddress(context)),
-                _ => RateLimiter.CreateChained(CreateLoginLimiter(LoginAttemptsPerMinute), totalLimiter)));
-        });
     }
 
     /// <summary>
@@ -87,7 +70,7 @@ public static class WebLoginSetup
     {
         app.Use((context, next) =>
         {
-            if (APIPrefixes.Any(p => context.Request.Path.StartsWithSegments(p)) &&
+            if (IsAPIPath(context.Request.Path) &&
                 context.Features.Get<IStatusCodePagesFeature>() is { } statusCodePages)
             {
                 statusCodePages.Enabled = false;
@@ -97,52 +80,19 @@ public static class WebLoginSetup
         });
     }
 
+    public static bool IsAPIPath(PathString path)
+    {
+        return APIPrefixes.Any(p => path.StartsWithSegments(p));
+    }
+
     private static Task RejectAsync(HttpContext context, int statusCode)
     {
+        var configuration = context.RequestServices.GetRequiredService<IServerConfigurationService>();
         context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(WebLoginSetup))
-            .LogWarning("Unauthorized request from {IpAddress}", GetClientAddress(context));
+            .LogWarning("Unauthorized request from {IpAddress}",
+                ProxyHeaders.GetClientAddress(context, !configuration.AlwaysRequireLogin));
         context.Response.StatusCode = statusCode;
         return Task.CompletedTask;
-    }
-
-    private static FixedWindowRateLimiter CreateLoginLimiter(int attemptsPerMinute)
-    {
-        return new FixedWindowRateLimiter(new FixedWindowRateLimiterOptions
-        {
-            PermitLimit = attemptsPerMinute,
-            Window = TimeSpan.FromMinutes(1),
-        });
-    }
-
-    /// <summary>
-    ///   Gets the address of the browser when there is a reverse proxy on this computer. Only for limits and logging, as
-    ///   the address may be made up by the client. Must not be used for giving access.
-    /// </summary>
-    private static IPAddress? GetClientAddress(HttpContext context)
-    {
-        var address = context.Connection.RemoteIpAddress;
-
-        if (address == null || !IPAddress.IsLoopback(address))
-            return address;
-
-        // The proxy adds the address that it sees as the last one
-        var forwarded = context.Request.Headers["X-Forwarded-For"].LastOrDefault()?.Split(',')[^1].Trim();
-        return IPEndPoint.TryParse(forwarded ?? string.Empty, out var client) ? client.Address : address;
-    }
-
-    private static string GetRateLimitAddress(IPAddress? address)
-    {
-        if (address == null)
-            return string.Empty;
-
-        if (address.IsIPv4MappedToIPv6)
-            address = address.MapToIPv4();
-
-        if (address.AddressFamily != AddressFamily.InterNetworkV6)
-            return address.ToString();
-
-        // A single device usually has a whole /64 network of addresses to use
-        return Convert.ToHexString(address.GetAddressBytes().AsSpan(0, 8));
     }
 
     private static DirectoryInfo CreateKeysFolder(IDataFolderService dataFolderService)

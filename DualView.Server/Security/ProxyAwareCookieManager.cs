@@ -29,10 +29,9 @@ public class ProxyAwareCookieManager : ICookieManager
 
     private static void SetSecure(HttpContext context, CookieOptions options)
     {
-        if (context.Request.Headers["X-Forwarded-Proto"].ToString()
-            .StartsWith("https", StringComparison.OrdinalIgnoreCase))
-        {
+        // This is used no matter where the request is from, as the proxy may be on another computer. Making up the
+        // header only affects the cookie of the one doing it.
+        if (ProxyHeaders.IsHttps(context.Request.Headers))
             options.Secure = true;
-        }
     }
 }

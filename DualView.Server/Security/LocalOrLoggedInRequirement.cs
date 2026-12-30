@@ -15,6 +15,11 @@ public class LocalOrLoggedInHandler : AuthorizationHandler<LocalOrLoggedInRequir
     /// </summary>
     private const string FrameworkFilesPath = "/_framework";
 
+    /// <summary>
+    ///   The debugging proxy, which only exists in development, is also under the framework path
+    /// </summary>
+    private const string DebugPath = "/debug";
+
     private readonly IServerConfigurationService configuration;
     private readonly IHttpContextAccessor contextAccessor;
 
@@ -39,12 +44,18 @@ public class LocalOrLoggedInHandler : AuthorizationHandler<LocalOrLoggedInRequir
         if (httpContext == null)
             return Task.CompletedTask;
 
-        if (httpContext.Request.Path.StartsWithSegments(FrameworkFilesPath) ||
+        if (IsFrameworkFile(httpContext.Request.Path) ||
             (!configuration.AlwaysRequireLogin && LocalConnection.IsLocal(httpContext)))
         {
             context.Succeed(requirement);
         }
 
         return Task.CompletedTask;
+    }
+
+    private static bool IsFrameworkFile(PathString path)
+    {
+        return path.StartsWithSegments(FrameworkFilesPath, out var remaining) &&
+            !remaining.StartsWithSegments(DebugPath);
     }
 }

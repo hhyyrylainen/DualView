@@ -51,6 +51,33 @@ public sealed class WebLoginCookieTests : IDisposable
         Assert.Equal(secure, renewed.Contains("secure", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Theory]
+    [InlineData("X-Forwarded-Proto", "https", true)]
+    [InlineData("X-Forwarded-Proto", "http, https", true)]
+    [InlineData("X-Forwarded-Proto", "https, http", false)]
+    [InlineData("X-Forwarded-Proto", "httpsomething", false)]
+    [InlineData("Forwarded", "for=192.0.2.1;proto=https", true)]
+    [InlineData("Forwarded", "for=192.0.2.1; Proto=\"https\"", true)]
+    [InlineData("Forwarded", "proto=http, for=192.0.2.1;proto=https", true)]
+    [InlineData("Forwarded", "proto=https, for=192.0.2.1;proto=http", false)]
+    [InlineData("Forwarded", "for=192.0.2.1", false)]
+    public void Cookies_AreSecureWhenLastProxyUsesHttps(string header, string value, bool secure)
+    {
+        var manager = new ProxyAwareCookieManager();
+
+        var append = new DefaultHttpContext();
+        append.Request.Headers[header] = value;
+        manager.AppendResponseCookie(append, "test", "1", new CookieOptions());
+        Assert.Equal(secure, append.Response.Headers.SetCookie.ToString().Contains("secure"));
+
+        var delete = new DefaultHttpContext();
+        delete.Request.Headers[header] = value;
+        manager.DeleteCookie(delete, "test", new CookieOptions());
+        var deleted = delete.Response.Headers.SetCookie.ToString();
+        Assert.Contains("expires=Thu, 01 Jan 1970", deleted);
+        Assert.Equal(secure, deleted.Contains("secure"));
+    }
+
     public void Dispose()
     {
         services.Dispose();

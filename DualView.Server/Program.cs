@@ -173,16 +173,7 @@ builder.Services.AddWebLogin(dataFolderService);
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
-if (app.Environment.IsDevelopment())
-{
-    // Obsolete since .NET 11 (VS and VS Code no longer need the debug proxy), but kept for now so that other IDEs
-    // relying on the proxy (and the inspectUri in launchSettings.json) can still debug the Blazor client
-    // (Rider is unconfirmed)
-#pragma warning disable ASPDEPR011
-    app.UseWebAssemblyDebugging();
-#pragma warning restore ASPDEPR011
-}
-else
+if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Error", createScopeForErrors: true);
     // The default HSTS value is 30 days. You may want to change this for production scenarios, see https://aka.ms/aspnetcore-hsts.
@@ -193,10 +184,21 @@ app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages:
 // app.UseHttpsRedirection();
 
 app.UsePlainAPIErrors();
+app.UseCrossOriginProtection();
 
 app.UseAuthentication();
 app.UseAuthorization();
-app.UseRateLimiter();
+
+if (app.Environment.IsDevelopment())
+{
+    // This must be after the authorization as this handles requests without an endpoint
+    // Obsolete since .NET 11 (VS and VS Code no longer need the debug proxy), but kept for now so that other IDEs
+    // relying on the proxy (and the inspectUri in launchSettings.json) can still debug the Blazor client
+    // (Rider is unconfirmed)
+#pragma warning disable ASPDEPR011
+    app.UseWebAssemblyDebugging();
+#pragma warning restore ASPDEPR011
+}
 
 app.UseAntiforgery();
 
@@ -220,17 +222,11 @@ app.Map("/api/{apiVersion}/browser-plugin", async context =>
         return;
     }
 
-    var capturedHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-    foreach (var header in context.Request.Headers)
-    {
-        if (!header.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase))
-            capturedHeaders[header.Key] = header.Value.ToString();
-    }
-
     using var revokedCancellation = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted,
         context.RequestServices.GetRequiredService<IWebLoginService>().GetRevokedToken(context.User));
 
-    var impersonationHeaders = new BrowserImpersonationHeaders(capturedHeaders);
+    var impersonationHeaders = new BrowserImpersonationHeaders(context.Request.Headers.ToDictionary(
+        h => h.Key, h => h.Value.ToString()));
     var socket = await context.WebSockets.AcceptWebSocketAsync();
     var handler = context.RequestServices.GetRequiredService<BrowserPluginWebSocketHandler>();
     await handler.HandleAsync(socket, context.Request.RouteValues["apiVersion"]?.ToString() ?? string.Empty,
