@@ -5,41 +5,38 @@ namespace Backend.Services;
 /// </summary>
 public sealed class BrowserImpersonationHeaders
 {
-    private static readonly HashSet<string> HeadersNotSuitableForReplay = new(StringComparer.OrdinalIgnoreCase)
+    /// <summary>
+    ///   Only headers that are known to be safe are sent to other websites. Requests to the server can also have
+    ///   headers with login information and headers added by reverse proxies.
+    /// </summary>
+    private static readonly HashSet<string> AllowedHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Connection",
-        "Content-Length",
-        "Host",
-        "Keep-Alive",
-        "Proxy-Connection",
-        "TE",
-        "Trailer",
-        "Transfer-Encoding",
-        "Upgrade",
-        "Origin",
-        "Sec-WebSocket-Accept",
-        "Sec-WebSocket-Extensions",
-        "Sec-WebSocket-Key",
-        "Sec-WebSocket-Protocol",
-        "Sec-WebSocket-Version",
-        "Sec-Fetch-Mode",
-        "Sec-Fetch-Dest",
-        "Sec-Fetch-Site",
-        "Pragma",
-        "Cache-Control",
+        "User-Agent",
+        "Accept",
+        "Accept-Charset",
+        "Accept-Encoding",
+        "Accept-Language",
+        "DNT",
+        "Sec-GPC",
     };
+
+    /// <summary>
+    ///   Information about the browser that Chrome sends in multiple headers
+    /// </summary>
+    private const string ClientHintPrefix = "Sec-CH-UA";
 
     /// <summary>
     ///   Initializes a new instance of the <see cref="BrowserImpersonationHeaders"/> class.
     /// </summary>
-    /// <param name="headers">The headers to store.</param>
+    /// <param name="headers">The headers to store. The ones that are not safe to send to websites are ignored.</param>
     public BrowserImpersonationHeaders(IReadOnlyDictionary<string, string> headers)
     {
-        Headers = new Dictionary<string, string>(headers, StringComparer.OrdinalIgnoreCase);
+        Headers = headers.Where(h => IsAllowed(h.Key))
+            .ToDictionary(h => h.Key, h => h.Value, StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>
-    ///   Gets the captured headers. Cookie headers are never included.
+    ///   Gets the captured headers that are safe to send to websites.
     /// </summary>
     public IReadOnlyDictionary<string, string> Headers { get; }
 
@@ -53,12 +50,6 @@ public sealed class BrowserImpersonationHeaders
     {
         foreach (var header in Headers)
         {
-            if (header.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase) ||
-                HeadersNotSuitableForReplay.Contains(header.Key))
-            {
-                continue;
-            }
-
             if (header.Key.Equals("User-Agent", StringComparison.OrdinalIgnoreCase))
             {
                 request.Headers.Remove("User-Agent");
@@ -96,16 +87,14 @@ public sealed class BrowserImpersonationHeaders
     public IEnumerable<KeyValuePair<string, string>> PassedHeaders()
     {
         foreach (var header in Headers)
-        {
-            if (header.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase) ||
-                HeadersNotSuitableForReplay.Contains(header.Key))
-            {
-                continue;
-            }
-
             yield return header;
-        }
 
         yield return new KeyValuePair<string, string>("Upgrade-Insecure-Requests", "1");
+    }
+
+    private static bool IsAllowed(string header)
+    {
+        return AllowedHeaders.Contains(header) ||
+            header.StartsWith(ClientHintPrefix, StringComparison.OrdinalIgnoreCase);
     }
 }
