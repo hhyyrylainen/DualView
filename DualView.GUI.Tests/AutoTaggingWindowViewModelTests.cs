@@ -699,6 +699,125 @@ public class AutoTaggingWindowViewModelTests
         Assert.Equal(AutoTaggingWindowViewModel.DefaultWindowPromptTemplate, vm.WindowPromptTemplate);
     }
 
+    [Fact]
+    public async Task LargeCollection_DismissAllAndBatchReevaluation_UseBatchOperationsAndCoalesceEvents()
+    {
+        const int imageCount = 300;
+        const int pendingTagsPerImage = 30;
+        const int warningsPerImage = 44;
+
+        var media = Enumerable.Range(1, imageCount)
+            .Select(i => new MediaFileDTO($"img_{i}.png", $"h{i}") { Id = i, MediaType = MediaType.Png, })
+            .ToList();
+        var tagsByMedia = media.ToDictionary(m => m.Id, _ => new List<AppliedTagDTO>());
+
+        var parsedTagsTemplate = Enumerable.Range(1, pendingTagsPerImage)
+            .Select(i => CreateTagDto(i, $"tag_{i}"))
+            .ToList();
+
+        var database = CreateConfiguredDatabase(media, tagsByMedia);
+        var signalR = Substitute.For<ISignalRService>();
+
+        var backendApi = Substitute.For<IBackendAPI>();
+        backendApi.SubmitAutoTagJobAsync(Arg.Any<AutoTagSubmitRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(new AutoTagJobSubmissionResponse
+            {
+                JobId = $"job-{call.Arg<AutoTagSubmitRequest>().MediaId}",
+                Status = "Pending",
+            }));
+        backendApi.GetAutoTagJobStatusAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var jobId = call.Arg<string>();
+                var mediaNumber = int.Parse(jobId["job-".Length..]);
+                var unparseable = new List<string>(warningsPerImage) { "newly created tag", };
+                for (var i = 1; i < warningsPerImage; ++i)
+                    unparseable.Add($"unknown_{(mediaNumber % 50)}_{i}");
+
+                return Task.FromResult(new AutoTagJobStatusResponse
+                {
+                    JobId = jobId,
+                    Status = "Completed",
+                    IsCompleted = true,
+                    ParsedTags = parsedTagsTemplate,
+                    UnparseableTags = unparseable,
+                });
+            });
+
+        using var vm = CreateViewModel(database, backendApi, signalR);
+        vm.PollInterval = TimeSpan.Zero;
+        vm.ReevaluationDebounceDelay = TimeSpan.FromMilliseconds(30);
+
+        await vm.InitializeForCollectionAsync(1, "Large Collection");
+        vm.TagAllMissing();
+
+        await WaitUntilAsync(() => !vm.IsTaggingActive && vm.TotalPendingTagCount == imageCount * pendingTagsPerImage,
+            timeoutMs: 10000);
+
+        Assert.Equal(imageCount * pendingTagsPerImage, vm.TotalPendingTagCount);
+        Assert.Equal(imageCount * warningsPerImage, vm.Warnings.Count);
+
+        // Dismiss All on an image must emit a single batch collection notification instead of one per warning
+        var warningCollectionEvents = 0;
+        vm.Warnings.CollectionChanged += (_, _) => ++warningCollectionEvents;
+
+        vm.VisibleItems[0].DismissUnparseableTags();
+
+        Assert.Equal(1, warningCollectionEvents);
+        Assert.False(vm.VisibleItems[0].HasUnparseableSummary);
+        Assert.Equal((imageCount - 1) * warningsPerImage, vm.Warnings.Count);
+
+        // Simulate adding a new tag in Tag Manager: server sends both OnTagUpdated and OnTagsUpdated
+        var resolvedTag = CreateTagDto(9999, "newly created tag");
+        database.ParseTagsBatchAsync(Arg.Any<List<string>>(), true)
+            .Returns(call =>
+            {
+                var requested = call.Arg<List<string>>();
+                var found = new Dictionary<string, AppliedTagDTO>(StringComparer.OrdinalIgnoreCase);
+                if (requested.Contains("newly created tag", StringComparer.OrdinalIgnoreCase))
+                    found["newly created tag"] = resolvedTag;
+                return Task.FromResult(found);
+            });
+
+        warningCollectionEvents = 0;
+        signalR.OnTagUpdated += Raise.Event<Action<long>>(9999L);
+        signalR.OnTagsUpdated += Raise.Event<Action>();
+
+        await WaitUntilAsync(() => vm.TotalPendingTagCount == imageCount * pendingTagsPerImage + (imageCount - 1));
+
+        // Coalesced into a single batch request and a single warning list reset notification
+        Assert.Equal(1, warningCollectionEvents);
+        Assert.Equal((imageCount - 1) * (warningsPerImage - 1), vm.Warnings.Count);
+        await database.Received(1).ParseTagsBatchAsync(Arg.Any<List<string>>(), true);
+        await database.DidNotReceive().ParseTagAsync(Arg.Any<string>());
+    }
+
+    [Fact]
+    public void PendingTag_ToolTipMentionsRightClickAndRemovingUpdatesCounts()
+    {
+        var changedCount = 0;
+        var item = new AutoTaggingItemViewModel(
+            new MediaFileDTO("sample.png", "h1") { Id = 1, MediaType = MediaType.Png, },
+            [],
+            null,
+            null,
+            null,
+            () => ++changedCount);
+
+        item.AppendPendingTags([CreateTagDto(1, "ai tag"),], isManual: false);
+        item.AppendPendingTags([CreateTagDto(2, "manual tag"),], isManual: true);
+
+        Assert.Contains("right-click", item.PendingTags[0].ToolTipText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("right-click", item.PendingTags[1].ToolTipText, StringComparison.OrdinalIgnoreCase);
+
+        changedCount = 0;
+        item.PendingTags[0].Remove();
+
+        Assert.Single(item.PendingTags);
+        Assert.Equal("manual tag", item.PendingTags[0].Text);
+        Assert.Equal(1, changedCount);
+    }
+
     private static IClientDatabaseService CreateConfiguredDatabase(List<MediaFileDTO> media,
         Dictionary<long, List<AppliedTagDTO>> tagsByMedia)
     {

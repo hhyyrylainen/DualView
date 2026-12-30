@@ -32,6 +32,10 @@
             <Setter Property="Padding" Value="7,2,3,2" />
             <Setter Property="Margin" Value="0,0,6,6" />
         </Style>
+        <Style Selector="Border.pending-tag:pointerover">
+            <Setter Property="Background" Value="#B4EBC0" />
+            <Setter Property="BorderBrush" Value="#3C9A56" />
+        </Style>
         <Style Selector="Button.reject-tag">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
@@ -150,11 +154,26 @@
 
         <!-- Main Image List + Collapsible Warnings Panel -->
         <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
-            <ScrollViewer Name="ItemsScrollViewer" Grid.Column="0"
-                          HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
-                          BringIntoViewOnFocusChange="False">
-                <ItemsControl Name="VisibleItemsControl" ItemsSource="{Binding VisibleItems}" Padding="8">
-                    <ItemsControl.ItemTemplate>
+            <ItemsControl Name="VisibleItemsControl" Grid.Column="0"
+                          ItemsSource="{Binding VisibleItems}" Padding="8">
+                <ItemsControl.Template>
+                    <ControlTemplate>
+                        <ScrollViewer Name="PART_ScrollViewer"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      VerticalScrollBarVisibility="Auto"
+                                      BringIntoViewOnFocusChange="False">
+                            <ItemsPresenter Name="PART_ItemsPresenter"
+                                            ItemsPanel="{TemplateBinding ItemsPanel}"
+                                            Margin="{TemplateBinding Padding}" />
+                        </ScrollViewer>
+                    </ControlTemplate>
+                </ItemsControl.Template>
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <VirtualizingStackPanel />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:AutoTaggingItemViewModel">
                             <Border Background="White" BorderBrush="#D4D4D4" BorderThickness="1"
                                     CornerRadius="5" Padding="10" Margin="0,0,0,8">
@@ -223,7 +242,9 @@
                                                 </ItemsControl.ItemsPanel>
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate x:DataType="vm:AutoTagPendingTagViewModel">
-                                                        <Border Classes="pending-tag" ToolTip.Tip="{Binding ToolTipText}">
+                                                        <Border Classes="pending-tag"
+                                                                ToolTip.Tip="{Binding ToolTipText}"
+                                                                PointerPressed="OnPendingTagPointerPressed">
                                                             <StackPanel Orientation="Horizontal">
                                                                 <TextBlock Text="{Binding Text}"
                                                                            VerticalAlignment="Center"
@@ -231,7 +252,7 @@
                                                                            FontWeight="Medium" />
                                                                 <Button Content="✕" Classes="reject-tag"
                                                                         Command="{Binding Remove}"
-                                                                        ToolTip.Tip="Reject / remove this pending tag" />
+                                                                        ToolTip.Tip="Reject / remove this pending tag (or right-click tag)" />
                                                             </StackPanel>
                                                         </Border>
                                                     </DataTemplate>
@@ -281,9 +302,8 @@
                                 </Grid>
                             </Border>
                         </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </ScrollViewer>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
 
             <!-- Collapsible Warnings Panel for Unparseable Tags -->
             <Border Grid.Column="1" Width="320" BorderBrush="#D0D0D0" BorderThickness="1,0,0,0"
@@ -306,32 +326,47 @@
                                    Foreground="{DynamicResource LightText}"
                                    HorizontalAlignment="Center" VerticalAlignment="Top" Margin="12,18" />
 
-                        <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
-                                      BringIntoViewOnFocusChange="False">
-                            <ItemsControl ItemsSource="{Binding Warnings}" Padding="6">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:AutoTagWarningViewModel">
-                                        <Border Background="White" BorderBrush="#E5D3A3" BorderThickness="1"
-                                                CornerRadius="4" Padding="8" Margin="0,0,0,6">
-                                            <Grid RowDefinitions="Auto,Auto">
-                                                <TextBlock Grid.Row="0" Text="{Binding Message}"
-                                                           TextWrapping="Wrap" FontSize="12" />
-                                                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6"
-                                                            HorizontalAlignment="Right" Margin="0,6,0,0">
-                                                    <Button Content="Create Tag..."
-                                                            Command="{Binding CreateInTagManager}"
-                                                            IsVisible="{Binding HasRawTag}"
-                                                            Padding="6,2" FontSize="11"
-                                                            ToolTip.Tip="Open Tag Manager prefilled with this tag name" />
-                                                    <Button Content="Dismiss" Command="{Binding Dismiss}"
-                                                            Padding="6,2" FontSize="11" />
-                                                </StackPanel>
-                                            </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
+                        <ItemsControl Name="WarningsItemsControl" ItemsSource="{Binding Warnings}" Padding="6"
+                                      IsVisible="{Binding HasWarnings}">
+                            <ItemsControl.Template>
+                                <ControlTemplate>
+                                    <ScrollViewer Name="PART_ScrollViewer"
+                                                  HorizontalScrollBarVisibility="Disabled"
+                                                  VerticalScrollBarVisibility="Auto"
+                                                  BringIntoViewOnFocusChange="False">
+                                        <ItemsPresenter Name="PART_ItemsPresenter"
+                                                        ItemsPanel="{TemplateBinding ItemsPanel}"
+                                                        Margin="{TemplateBinding Padding}" />
+                                    </ScrollViewer>
+                                </ControlTemplate>
+                            </ItemsControl.Template>
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <VirtualizingStackPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:AutoTagWarningViewModel">
+                                    <Border Background="White" BorderBrush="#E5D3A3" BorderThickness="1"
+                                            CornerRadius="4" Padding="8" Margin="0,0,0,6">
+                                        <Grid RowDefinitions="Auto,Auto">
+                                            <TextBlock Grid.Row="0" Text="{Binding Message}"
+                                                       TextWrapping="Wrap" FontSize="12" />
+                                            <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6"
+                                                        HorizontalAlignment="Right" Margin="0,6,0,0">
+                                                <Button Content="Create Tag..."
+                                                        Command="{Binding CreateInTagManager}"
+                                                        IsVisible="{Binding HasRawTag}"
+                                                        Padding="6,2" FontSize="11"
+                                                        ToolTip.Tip="Open Tag Manager prefilled with this tag name" />
+                                                <Button Content="Dismiss" Command="{Binding Dismiss}"
+                                                        Padding="6,2" FontSize="11" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                     </Panel>
                 </Grid>
             </Border>

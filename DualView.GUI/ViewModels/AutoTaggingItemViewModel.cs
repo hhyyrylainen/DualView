@@ -1,11 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Threading;
+using DualView.GUI.Models;
 using DualView.Shared.Models.DTO;
 using DualView.Shared.Models.Enums;
 using DualView.Shared.Services;
@@ -47,8 +47,8 @@ public sealed class AutoTagPendingTagViewModel : ViewModelBase
     public bool IsManual { get; }
 
     public string ToolTipText => IsManual
-        ? "Manually added tag (pending apply). Click ✕ to remove."
-        : "AI-suggested tag (pending apply). Click ✕ to reject.";
+        ? "Manually added tag (pending apply). Click ✕ or right-click to remove."
+        : "AI-suggested tag (pending apply). Click ✕ or right-click to reject.";
 
     public void Remove()
     {
@@ -100,6 +100,8 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
 
     private MediaViewerViewModel? viewer;
     private int suggestionVersion;
+    private bool hadExistingTags;
+    private bool hadPendingTags;
     private bool isAddingTag;
     private bool disposed;
 
@@ -126,6 +128,8 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
         PendingTags.Add(new AutoTagPendingTagViewModel(
             new AppliedTagDTO(0, 2) { Tag = new TagDTO("sunny") { Id = 2 }, },
             "sunny", false, RemovePendingTag));
+        hadExistingTags = ExistingTags.Count > 0;
+        hadPendingTags = PendingTags.Count > 0;
         StatusText = "Done (+2 new)";
         State = AutoTagItemState.Completed;
     }
@@ -147,13 +151,18 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
         this.dismissUnparseableTags = dismissUnparseableTags;
         this.onPendingTagsChanged = onPendingTagsChanged;
 
-        foreach (var tagText in existingTags
-                     .Select(AppliedTagText.ToText)
-                     .Distinct(StringComparer.OrdinalIgnoreCase)
-                     .OrderBy(t => t, StringComparer.OrdinalIgnoreCase))
-        {
-            ExistingTags.Add(new AutoTagExistingTagViewModel(tagText));
-        }
+        var initialExisting = existingTags
+            .Select(AppliedTagText.ToText)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(t => t, StringComparer.OrdinalIgnoreCase)
+            .Select(tagText => new AutoTagExistingTagViewModel(tagText))
+            .ToList();
+
+        if (initialExisting.Count > 0)
+            ExistingTags.AddRange(initialExisting);
+
+        hadExistingTags = ExistingTags.Count > 0;
+        hadPendingTags = PendingTags.Count > 0;
 
         if (!IsSupportedImage)
         {
@@ -173,8 +182,8 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
         private set => SetProperty(ref viewer, value);
     }
 
-    public ObservableCollection<AutoTagExistingTagViewModel> ExistingTags { get; } = new();
-    public ObservableCollection<AutoTagPendingTagViewModel> PendingTags { get; } = new();
+    public BulkObservableCollection<AutoTagExistingTagViewModel> ExistingTags { get; } = new();
+    public BulkObservableCollection<AutoTagPendingTagViewModel> PendingTags { get; } = new();
 
     public bool IsSupportedImage => MediaType.IsImage();
     public bool HasExistingTags => ExistingTags.Count > 0;
@@ -327,25 +336,30 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
 
     public int AppendPendingTags(IEnumerable<AppliedTagDTO> tags, bool isManual, bool notifyParent = true)
     {
-        var existingSet = new HashSet<string>(
-            ExistingTags.Select(t => t.Text).Concat(PendingTags.Select(t => t.Text)),
+        var existingSet = new HashSet<string>(ExistingTags.Count + PendingTags.Count,
             StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < ExistingTags.Count; ++i)
+            existingSet.Add(ExistingTags[i].Text);
+        for (var i = 0; i < PendingTags.Count; ++i)
+            existingSet.Add(PendingTags[i].Text);
 
-        var addedCount = 0;
+        var newTags = new List<AutoTagPendingTagViewModel>();
         foreach (var tag in tags)
         {
             var text = AppliedTagText.ToText(tag);
             if (string.IsNullOrWhiteSpace(text) || !existingSet.Add(text))
                 continue;
 
-            PendingTags.Add(new AutoTagPendingTagViewModel(tag, text, isManual, RemovePendingTag));
-            ++addedCount;
+            newTags.Add(new AutoTagPendingTagViewModel(tag, text, isManual, RemovePendingTag));
         }
 
-        if (addedCount > 0)
+        if (newTags.Count > 0)
+        {
+            PendingTags.AddRange(newTags);
             NotifyTagStateChanged(notifyParent);
+        }
 
-        return addedCount;
+        return newTags.Count;
     }
 
     public void PromotePendingTagsToExisting(bool notifyParent = true)
@@ -357,12 +371,10 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
             .Concat(PendingTags.Select(t => t.Text))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(t => t, StringComparer.OrdinalIgnoreCase)
+            .Select(tagText => new AutoTagExistingTagViewModel(tagText))
             .ToList();
 
-        ExistingTags.Clear();
-        foreach (var tagText in combined)
-            ExistingTags.Add(new AutoTagExistingTagViewModel(tagText));
-
+        ExistingTags.ReplaceAll(combined);
         PendingTags.Clear();
         NotifyTagStateChanged(notifyParent);
     }
@@ -383,6 +395,19 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
     public bool RemoveUnparseableTag(string rawTag)
     {
         var removed = unparseableTags.RemoveAll(t => string.Equals(t, rawTag, StringComparison.OrdinalIgnoreCase));
+        if (removed == 0)
+            return false;
+
+        RefreshUnparseableSummary();
+        return true;
+    }
+
+    public bool RemoveUnparseableTags(IReadOnlySet<string> rawTags)
+    {
+        if (unparseableTags.Count == 0 || rawTags.Count == 0)
+            return false;
+
+        var removed = unparseableTags.RemoveAll(rawTags.Contains);
         if (removed == 0)
             return false;
 
@@ -508,11 +533,30 @@ public sealed class AutoTaggingItemViewModel : ViewModelBase, IDisposable
 
     private void NotifyTagStateChanged(bool notifyParent)
     {
-        OnPropertyChanged(nameof(HasExistingTags));
-        OnPropertyChanged(nameof(HasPendingTags));
-        OnPropertyChanged(nameof(HasAnyTags));
-        OnPropertyChanged(nameof(HasNoTags));
-        OnPropertyChanged(nameof(IsUntagged));
+        var hasExisting = ExistingTags.Count > 0;
+        var hasPending = PendingTags.Count > 0;
+        var hadAny = hadExistingTags || hadPendingTags;
+        var hasAny = hasExisting || hasPending;
+
+        if (hasExisting != hadExistingTags)
+        {
+            hadExistingTags = hasExisting;
+            OnPropertyChanged(nameof(HasExistingTags));
+        }
+
+        if (hasPending != hadPendingTags)
+        {
+            hadPendingTags = hasPending;
+            OnPropertyChanged(nameof(HasPendingTags));
+        }
+
+        if (hasAny != hadAny)
+        {
+            OnPropertyChanged(nameof(HasAnyTags));
+            OnPropertyChanged(nameof(HasNoTags));
+            OnPropertyChanged(nameof(IsUntagged));
+        }
+
         if (notifyParent)
             onPendingTagsChanged?.Invoke();
     }

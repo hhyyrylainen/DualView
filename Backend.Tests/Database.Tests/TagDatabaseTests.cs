@@ -436,4 +436,63 @@ public class TagDatabaseTests
         Assert.Equal(targetTagId, mediaTags[0].TagId);
         Assert.Equal(1, await context.AppliedTags.CountAsync(TestContext.Current.CancellationToken));
     }
+
+    [Fact]
+    public async Task TagParser_ParseTagsBatchAsync_MatchesSingleTagParsingAcrossAllRuleTypes()
+    {
+        await using var context = SqliteTestHelpers.CreateContext(seed: true);
+        var service = SqliteTestHelpers.CreateService(context);
+
+        var catId = await service.CreateTagAsync("cat", TagCategory.DescribeCharacterObject);
+        var hatId = await service.CreateTagAsync("hat", TagCategory.DescribeCharacterObject);
+        var blueSkyId = await service.CreateTagAsync("blue sky", TagCategory.DescribeCharacterObject);
+        await service.CreateTagAliasAsync(catId, "kitty");
+        var glowingModId = await service.CreateTagModifierAsync("glowing");
+        var tinyModId = await service.CreateTagModifierAsync("tiny");
+        await service.CreateTagSuperAliasAsync("supercat", "glowing cat");
+
+        var breakRule = new TagBreakRule("specialcat", catId);
+        var tinyMod = await context.TagModifiers.FindAsync([tinyModId], TestContext.Current.CancellationToken);
+        Assert.NotNull(tinyMod);
+        breakRule.Modifiers.Add(tinyMod);
+        context.TagBreakRules.Add(breakRule);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var parser = new TagParser(service);
+        var inputs = new List<string>
+        {
+            "cat",
+            "kitty",
+            "cats",
+            "blue_sky",
+            "glowing cat",
+            "tiny glowing cat",
+            "supercat",
+            "cat with hat",
+            "specialcat",
+            "completely unknown phrase here",
+        };
+
+        // Add thousands of unparseable multi-word candidates to verify batch snapshot scales smoothly
+        for (var i = 0; i < 3000; ++i)
+            inputs.Add($"unparseable multi word phrase {i}");
+
+        var batchResult = await parser.ParseTagsBatchAsync(inputs, tryUnderscoreAsSpace: true);
+
+        Assert.Equal(9, batchResult.Count);
+        Assert.Equal("cat", AppliedTagText.ToText(batchResult["cat"].GetDTO()));
+        Assert.Equal("cat", AppliedTagText.ToText(batchResult["kitty"].GetDTO()));
+        Assert.Equal("cat", AppliedTagText.ToText(batchResult["cats"].GetDTO()));
+        Assert.Equal("blue sky", AppliedTagText.ToText(batchResult["blue_sky"].GetDTO()));
+        Assert.Equal("glowing cat", AppliedTagText.ToText(batchResult["glowing cat"].GetDTO()));
+        Assert.Equal("tiny glowing cat", AppliedTagText.ToText(batchResult["tiny glowing cat"].GetDTO()));
+        Assert.Equal("glowing cat", AppliedTagText.ToText(batchResult["supercat"].GetDTO()));
+        Assert.Equal("cat with hat", AppliedTagText.ToText(batchResult["cat with hat"].GetDTO()));
+        Assert.Equal("tiny cat", AppliedTagText.ToText(batchResult["specialcat"].GetDTO()));
+
+        // Verify composite parsing did not mutate cached "cat" result
+        Assert.Null(batchResult["cat"].CombinedWith);
+        Assert.False(batchResult.ContainsKey("completely unknown phrase here"));
+        Assert.Equal(glowingModId, Assert.Single(batchResult["glowing cat"].Modifiers).Id);
+    }
 }

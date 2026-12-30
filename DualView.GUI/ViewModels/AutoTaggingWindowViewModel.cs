@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -29,6 +28,7 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
 {
     public const int MaxConcurrentJobs = 2;
     public const int MaxExistingTagsInPrompt = 20;
+    private const int ParseBatchChunkSize = 5000;
 
     public const string DefaultWindowPromptTemplate =
         "This image is part of collection '{0}' where the name may give clues as to the content. " +
@@ -47,10 +47,12 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
     private readonly SemaphoreSlim warningReevaluationLock = new(1, 1);
     private readonly LinkedList<AutoTaggingItemViewModel> jobQueue = new();
     private readonly Lock queueLock = new();
+    private readonly Lock reevaluationStateLock = new();
     private readonly Lock headlessUiLock = new();
     private readonly List<AutoTaggingItemViewModel> allItems = new();
     private readonly Dictionary<long, AutoTaggingItemViewModel> itemsByMediaId = new();
     private readonly List<AutoTaggingItemViewModel> filteredItems = new();
+    private readonly Dictionary<long, HashSet<string>> warningRawTagsByMedia = new();
 
     private CancellationTokenSource? taggingCts;
     private Action? onTagsApplied;
@@ -59,9 +61,23 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
     private int activeJobCount;
     private int queuedJobCount;
     private bool isProcessingQueue;
+    private bool reevaluationScheduledOrRunning;
+    private bool reevaluationRerunNeeded;
     private int pageSize = 25;
     private int currentPage = 1;
     private int totalPages = 1;
+    private int totalItemCount;
+    private int totalPendingTagCount;
+    private int currentPagePendingTagCount;
+    private int imagesWithPendingTagsCount;
+    private int untaggedSupportedImageCount;
+    private bool hasTagMissingCandidate;
+    private bool hasTagAllCandidate;
+    private bool canTagMissing;
+    private bool canTagAll;
+    private bool canApply;
+    private bool canApplyCurrentPage;
+    private bool canClearPending;
     private bool disposed;
 
     // Design-time constructor
@@ -78,6 +94,7 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
         RebuildFilteredItems(true);
         Warnings.Add(new AutoTagWarningViewModel(1, "example_image.png", "overly specific phrase", null,
             _ => { }, _ => { }));
+        warningRawTagsByMedia[1] = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "overly specific phrase", };
         IsWarningsPanelOpen = true;
         UpdateSummaryProperties();
     }
@@ -100,8 +117,8 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
         signalRService.OnTagModifiersUpdated += TriggerReevaluateUnparseableWarnings;
     }
 
-    public ObservableCollection<AutoTaggingItemViewModel> VisibleItems { get; } = new();
-    public ObservableCollection<AutoTagWarningViewModel> Warnings { get; } = new();
+    public BulkObservableCollection<AutoTaggingItemViewModel> VisibleItems { get; } = new();
+    public BulkObservableCollection<AutoTagWarningViewModel> Warnings { get; } = new();
     public AutoTagFilterMode[] FilterOptions { get; } = Enum.GetValues<AutoTagFilterMode>();
     public int[] PageSizeOptions { get; } = [10, 25, 50, 100,];
 
@@ -109,6 +126,11 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
     ///   Polling interval per active job. Defaults to 1 second as required.
     /// </summary>
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    ///   Debounce delay for coalescing burst SignalR tag update notifications (such as OnTagUpdated + OnTagsUpdated).
+    /// </summary>
+    public TimeSpan ReevaluationDebounceDelay { get; set; } = TimeSpan.FromMilliseconds(50);
 
     /// <summary>
     ///   Collection this window was opened for, or null when tagging a single image
@@ -276,25 +298,21 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
         }
     }
 
-    public int TotalItemCount => allItems.Count;
-    public int TotalPendingTagCount => allItems.Sum(item => item.PendingTags.Count);
-    public int CurrentPagePendingTagCount => VisibleItems.Sum(item => item.PendingTags.Count);
-    public int ImagesWithPendingTagsCount => allItems.Count(item => item.PendingTags.Count > 0);
-    public int UntaggedSupportedImageCount => allItems.Count(item => item.IsSupportedImage && item.IsUntagged);
+    public int TotalItemCount => totalItemCount;
+    public int TotalPendingTagCount => totalPendingTagCount;
+    public int CurrentPagePendingTagCount => currentPagePendingTagCount;
+    public int ImagesWithPendingTagsCount => imagesWithPendingTagsCount;
+    public int UntaggedSupportedImageCount => untaggedSupportedImageCount;
 
-    public bool CanTagMissing =>
-        IsConfigured && !IsLoading && !IsApplying &&
-        allItems.Any(item => item.IsSupportedImage && item.IsUntagged && !item.IsQueuedOrRunning);
+    public bool CanTagMissing => canTagMissing;
 
-    public bool CanTagAll =>
-        IsConfigured && !IsLoading && !IsApplying &&
-        allItems.Any(item => item.IsSupportedImage && !item.IsQueuedOrRunning);
+    public bool CanTagAll => canTagAll;
 
-    public bool CanApply => !IsLoading && !IsApplying && TotalPendingTagCount > 0;
+    public bool CanApply => canApply;
 
-    public bool CanApplyCurrentPage => !IsLoading && !IsApplying && CurrentPagePendingTagCount > 0;
+    public bool CanApplyCurrentPage => canApplyCurrentPage;
 
-    public bool CanClearPending => !IsLoading && !IsApplying && TotalPendingTagCount > 0;
+    public bool CanClearPending => canClearPending;
 
     public event EventHandler? CloseRequested;
     public event EventHandler? ScrollToTopRequested;
@@ -610,30 +628,20 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
                 if (disposed)
                     return;
 
-                rawTagsToCheck = Warnings
-                    .Where(warning => warning.HasRawTag)
-                    .Select(warning => warning.RawTag)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToList();
+                var distinctTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var mediaTags in warningRawTagsByMedia.Values)
+                {
+                    foreach (var rawTag in mediaTags)
+                        distinctTags.Add(rawTag);
+                }
+
+                rawTagsToCheck = distinctTags.ToList();
             });
 
             if (rawTagsToCheck.Count == 0 || disposed)
                 return;
 
-            var resolvedByRawTag = new Dictionary<string, AppliedTagDTO>(StringComparer.OrdinalIgnoreCase);
-            foreach (var rawTag in rawTagsToCheck)
-            {
-                if (disposed)
-                    return;
-
-                var parsed = await TryParseTagAsync(rawTag);
-                if (parsed == null && rawTag.Contains('_'))
-                    parsed = await TryParseTagAsync(rawTag.Replace('_', ' '));
-
-                if (parsed != null)
-                    resolvedByRawTag[rawTag] = parsed;
-            }
-
+            var resolvedByRawTag = await ParseRawTagsInBatchesAsync(rawTagsToCheck);
             if (resolvedByRawTag.Count == 0 || disposed)
                 return;
 
@@ -642,28 +650,51 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
                 if (disposed)
                     return;
 
-                var resolvedWarnings = Warnings
-                    .Where(warning => warning.HasRawTag && resolvedByRawTag.ContainsKey(warning.RawTag))
-                    .ToList();
+                var resolvedByMedia = new Dictionary<long, List<AppliedTagDTO>>();
+                var resolvedRawTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var matchedWarningCount = 0;
 
-                if (resolvedWarnings.Count == 0)
-                    return;
-
-                var affectedMediaIds = new HashSet<long>();
-                var addedTagCount = 0;
-
-                foreach (var warning in resolvedWarnings)
+                for (var i = 0; i < Warnings.Count; ++i)
                 {
-                    var parsedTag = resolvedByRawTag[warning.RawTag];
-                    if (itemsByMediaId.TryGetValue(warning.MediaId, out var item))
+                    var warning = Warnings[i];
+                    if (!warning.HasRawTag || !resolvedByRawTag.TryGetValue(warning.RawTag, out var parsedTag))
+                        continue;
+
+                    ++matchedWarningCount;
+                    resolvedRawTags.Add(warning.RawTag);
+
+                    if (!resolvedByMedia.TryGetValue(warning.MediaId, out var tagsForMedia))
                     {
-                        addedTagCount += item.AppendPendingTags([parsedTag], isManual: false, notifyParent: false);
-                        item.RemoveUnparseableTag(warning.RawTag);
-                        affectedMediaIds.Add(item.MediaId);
+                        tagsForMedia = new List<AppliedTagDTO>();
+                        resolvedByMedia[warning.MediaId] = tagsForMedia;
                     }
 
-                    Warnings.Remove(warning);
+                    tagsForMedia.Add(parsedTag);
                 }
+
+                if (matchedWarningCount == 0)
+                    return;
+
+                var addedTagCount = 0;
+                foreach (var pair in resolvedByMedia)
+                {
+                    var mediaId = pair.Key;
+                    if (warningRawTagsByMedia.TryGetValue(mediaId, out var trackedTags))
+                    {
+                        trackedTags.ExceptWith(resolvedRawTags);
+                        if (trackedTags.Count == 0)
+                            warningRawTagsByMedia.Remove(mediaId);
+                    }
+
+                    if (itemsByMediaId.TryGetValue(mediaId, out var item))
+                    {
+                        addedTagCount += item.AppendPendingTags(pair.Value, isManual: false, notifyParent: false);
+                        item.RemoveUnparseableTags(resolvedRawTags);
+                    }
+                }
+
+                var removedWarnings = Warnings.RemoveAll(warning =>
+                    warning.HasRawTag && resolvedRawTags.Contains(warning.RawTag));
 
                 OnPropertyChanged(nameof(HasWarnings));
                 OnPropertyChanged(nameof(WarningsButtonText));
@@ -672,8 +703,8 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
                     RebuildFilteredItems(false);
 
                 StatusMessage = addedTagCount > 0
-                    ? $"Detected {resolvedByRawTag.Count} newly created tag(s) and added {addedTagCount} pending tag(s) across {affectedMediaIds.Count} image(s)."
-                    : $"Cleared {resolvedWarnings.Count} resolved tag warning(s).";
+                    ? $"Detected {resolvedByRawTag.Count} newly created tag(s) and added {addedTagCount} pending tag(s) across {resolvedByMedia.Count} image(s)."
+                    : $"Cleared {removedWarnings} resolved tag warning(s).";
 
                 UpdateSummaryProperties();
             });
@@ -751,6 +782,7 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
 
     public void ClearWarnings()
     {
+        warningRawTagsByMedia.Clear();
         Warnings.Clear();
         foreach (var item in allItems)
             item.ClearUnparseableTags();
@@ -907,6 +939,57 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
             AllowSelection = false,
             AllowSelectionOnClick = false,
         };
+    }
+
+    private async Task<Dictionary<string, AppliedTagDTO>> ParseRawTagsInBatchesAsync(List<string> rawTagsToCheck)
+    {
+        var resolvedByRawTag = new Dictionary<string, AppliedTagDTO>(StringComparer.OrdinalIgnoreCase);
+        if (databaseService == null || rawTagsToCheck.Count == 0)
+            return resolvedByRawTag;
+
+        for (var offset = 0; offset < rawTagsToCheck.Count; offset += ParseBatchChunkSize)
+        {
+            if (disposed)
+                return resolvedByRawTag;
+
+            var count = Math.Min(ParseBatchChunkSize, rawTagsToCheck.Count - offset);
+            var chunk = offset == 0 && count == rawTagsToCheck.Count
+                ? rawTagsToCheck
+                : rawTagsToCheck.GetRange(offset, count);
+
+            Dictionary<string, AppliedTagDTO>? batchResult = null;
+            try
+            {
+                batchResult = await databaseService.ParseTagsBatchAsync(chunk, tryUnderscoreAsSpace: true);
+            }
+            catch (Exception e)
+            {
+                logger?.LogDebug(e, "Batch tag parse failed; falling back to single-tag parsing");
+            }
+
+            if (batchResult != null)
+            {
+                foreach (var pair in batchResult)
+                    resolvedByRawTag[pair.Key] = pair.Value;
+                continue;
+            }
+
+            // Fallback for mocks or older endpoints that do not implement ParseTagsBatchAsync
+            foreach (var rawTag in chunk)
+            {
+                if (disposed)
+                    return resolvedByRawTag;
+
+                var parsed = await TryParseTagAsync(rawTag);
+                if (parsed == null && rawTag.Contains('_'))
+                    parsed = await TryParseTagAsync(rawTag.Replace('_', ' '));
+
+                if (parsed != null)
+                    resolvedByRawTag[rawTag] = parsed;
+            }
+        }
+
+        return resolvedByRawTag;
     }
 
     private async Task<AppliedTagDTO?> TryParseTagAsync(string tagText)
@@ -1142,13 +1225,12 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
                         if (disposed)
                             return;
 
-                        var addedCount = item.AppendPendingTags(status.ParsedTags, isManual: false);
+                        var addedCount = item.AppendPendingTags(status.ParsedTags, isManual: false,
+                            notifyParent: false);
                         item.SetUnparseableTags(status.UnparseableTags);
 
-                        foreach (var unparseable in status.UnparseableTags)
-                        {
-                            AddWarning(item.MediaId, item.FileName, unparseable, null);
-                        }
+                        if (status.UnparseableTags.Count > 0)
+                            AddWarningsBatch(item.MediaId, item.FileName, status.UnparseableTags);
 
                         if (status.ParsedTags.Count == 0 && status.UnparseableTags.Count == 0)
                         {
@@ -1160,6 +1242,7 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
                         item.StatusText = addedCount > 0
                             ? $"Done (+{addedCount} new)"
                             : "Done (no new tags)";
+                        UpdateSummaryProperties();
                     });
                     return;
                 }
@@ -1224,18 +1307,64 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
         }
     }
 
-    private void AddWarning(long mediaId, string mediaName, string rawTag, string? customMessage)
+    private void AddWarningsBatch(long mediaId, string mediaName, IReadOnlyList<string> rawTags)
     {
-        if (!string.IsNullOrEmpty(rawTag) &&
-            Warnings.Any(w => w.MediaId == mediaId &&
-                              string.Equals(w.RawTag, rawTag, StringComparison.OrdinalIgnoreCase)))
+        if (rawTags.Count == 0)
+            return;
+
+        if (!warningRawTagsByMedia.TryGetValue(mediaId, out var trackedForMedia))
         {
+            trackedForMedia = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            warningRawTagsByMedia[mediaId] = trackedForMedia;
+        }
+
+        var newWarnings = new List<AutoTagWarningViewModel>(rawTags.Count);
+        for (var i = 0; i < rawTags.Count; ++i)
+        {
+            var rawTag = rawTags[i];
+            if (string.IsNullOrEmpty(rawTag) || !trackedForMedia.Add(rawTag))
+                continue;
+
+            newWarnings.Add(new AutoTagWarningViewModel(mediaId, mediaName, rawTag, null,
+                OpenTagManagerForWarning, DismissWarning));
+        }
+
+        if (newWarnings.Count == 0)
+        {
+            if (trackedForMedia.Count == 0)
+                warningRawTagsByMedia.Remove(mediaId);
             return;
         }
 
+        var hadNoWarnings = Warnings.Count == 0;
+        Warnings.AddRange(newWarnings);
+        if (hadNoWarnings)
+            IsWarningsPanelOpen = true;
+
+        OnPropertyChanged(nameof(HasWarnings));
+        OnPropertyChanged(nameof(WarningsButtonText));
+    }
+
+    private void AddWarning(long mediaId, string mediaName, string rawTag, string? customMessage)
+    {
+        if (!string.IsNullOrEmpty(rawTag))
+        {
+            if (!warningRawTagsByMedia.TryGetValue(mediaId, out var trackedForMedia))
+            {
+                trackedForMedia = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                warningRawTagsByMedia[mediaId] = trackedForMedia;
+            }
+
+            if (!trackedForMedia.Add(rawTag))
+                return;
+        }
+
+        var hadNoWarnings = Warnings.Count == 0;
         Warnings.Add(new AutoTagWarningViewModel(mediaId, mediaName, rawTag, customMessage,
             OpenTagManagerForWarning, DismissWarning));
-        IsWarningsPanelOpen = true;
+        if (hadNoWarnings)
+            IsWarningsPanelOpen = true;
+
         OnPropertyChanged(nameof(HasWarnings));
         OnPropertyChanged(nameof(WarningsButtonText));
     }
@@ -1251,8 +1380,18 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
     {
         if (Warnings.Remove(warning))
         {
-            if (warning.HasRawTag && itemsByMediaId.TryGetValue(warning.MediaId, out var item))
-                item.RemoveUnparseableTag(warning.RawTag);
+            if (warning.HasRawTag)
+            {
+                if (warningRawTagsByMedia.TryGetValue(warning.MediaId, out var trackedForMedia))
+                {
+                    trackedForMedia.Remove(warning.RawTag);
+                    if (trackedForMedia.Count == 0)
+                        warningRawTagsByMedia.Remove(warning.MediaId);
+                }
+
+                if (itemsByMediaId.TryGetValue(warning.MediaId, out var item))
+                    item.RemoveUnparseableTag(warning.RawTag);
+            }
 
             OnPropertyChanged(nameof(HasWarnings));
             OnPropertyChanged(nameof(WarningsButtonText));
@@ -1263,17 +1402,11 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
     {
         item.ClearUnparseableTags();
 
-        var removedAny = false;
-        for (var i = Warnings.Count - 1; i >= 0; --i)
-        {
-            if (Warnings[i].MediaId == item.MediaId && Warnings[i].HasRawTag)
-            {
-                Warnings.RemoveAt(i);
-                removedAny = true;
-            }
-        }
+        if (!warningRawTagsByMedia.Remove(item.MediaId))
+            return;
 
-        if (removedAny)
+        var removed = Warnings.RemoveAll(warning => warning.MediaId == item.MediaId && warning.HasRawTag);
+        if (removed > 0)
         {
             OnPropertyChanged(nameof(HasWarnings));
             OnPropertyChanged(nameof(WarningsButtonText));
@@ -1287,12 +1420,74 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
 
     private void TriggerReevaluateUnparseableWarnings()
     {
-        _ = ReevaluateUnparseableWarningsAsync();
+        ScheduleReevaluateUnparseableWarnings();
     }
 
     private void TriggerReevaluateUnparseableWarningsForTag(long tagId)
     {
-        _ = ReevaluateUnparseableWarningsAsync();
+        ScheduleReevaluateUnparseableWarnings();
+    }
+
+    private void ScheduleReevaluateUnparseableWarnings()
+    {
+        lock (reevaluationStateLock)
+        {
+            if (disposed)
+                return;
+
+            if (reevaluationScheduledOrRunning)
+            {
+                reevaluationRerunNeeded = true;
+                return;
+            }
+
+            reevaluationScheduledOrRunning = true;
+        }
+
+        _ = RunScheduledReevaluationLoopAsync();
+    }
+
+    private async Task RunScheduledReevaluationLoopAsync()
+    {
+        try
+        {
+            while (!disposed)
+            {
+                var delay = ReevaluationDebounceDelay;
+                if (delay > TimeSpan.Zero)
+                    await Task.Delay(delay);
+
+                lock (reevaluationStateLock)
+                {
+                    reevaluationRerunNeeded = false;
+                }
+
+                if (disposed)
+                    return;
+
+                await ReevaluateUnparseableWarningsAsync();
+
+                lock (reevaluationStateLock)
+                {
+                    if (!reevaluationRerunNeeded || disposed)
+                    {
+                        reevaluationScheduledOrRunning = false;
+                        return;
+                    }
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            logger?.LogWarning(e, "Scheduled warning re-evaluation loop failed");
+        }
+        finally
+        {
+            lock (reevaluationStateLock)
+            {
+                reevaluationScheduledOrRunning = false;
+            }
+        }
     }
 
     private async Task LoadSettingsAsync()
@@ -1351,12 +1546,47 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
             queued = queuedJobCount;
         }
 
-        var supportedCount = allItems.Count(item => item.IsSupportedImage);
-        var untaggedCount = UntaggedSupportedImageCount;
-        var pendingTags = TotalPendingTagCount;
-        var pendingImages = ImagesWithPendingTagsCount;
+        var supportedCount = 0;
+        var untaggedCount = 0;
+        var pendingTags = 0;
+        var pendingImages = 0;
+        var missingCandidate = false;
+        var anyCandidate = false;
 
-        var parts = new List<string>
+        for (var i = 0; i < allItems.Count; ++i)
+        {
+            var item = allItems[i];
+            var itemPending = item.PendingTags.Count;
+            if (itemPending > 0)
+            {
+                pendingTags += itemPending;
+                ++pendingImages;
+            }
+
+            if (item.IsSupportedImage)
+            {
+                ++supportedCount;
+                var untagged = item.IsUntagged;
+                if (untagged)
+                    ++untaggedCount;
+
+                if (!item.IsQueuedOrRunning)
+                {
+                    anyCandidate = true;
+                    if (untagged)
+                        missingCandidate = true;
+                }
+            }
+        }
+
+        var pagePendingTags = 0;
+        for (var i = 0; i < VisibleItems.Count; ++i)
+            pagePendingTags += VisibleItems[i].PendingTags.Count;
+
+        hasTagMissingCandidate = missingCandidate;
+        hasTagAllCandidate = anyCandidate;
+
+        var parts = new List<string>(3)
         {
             $"{untaggedCount} / {supportedCount} untagged",
         };
@@ -1372,21 +1602,25 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
             ? "No pending tag changes."
             : $"Pending changes: {pendingTags} new tag(s) across {pendingImages} image(s)";
 
-        OnPropertyChanged(nameof(TotalItemCount));
-        OnPropertyChanged(nameof(TotalPendingTagCount));
-        OnPropertyChanged(nameof(CurrentPagePendingTagCount));
-        OnPropertyChanged(nameof(ImagesWithPendingTagsCount));
-        OnPropertyChanged(nameof(UntaggedSupportedImageCount));
+        SetProperty(ref totalItemCount, allItems.Count, nameof(TotalItemCount));
+        SetProperty(ref totalPendingTagCount, pendingTags, nameof(TotalPendingTagCount));
+        SetProperty(ref currentPagePendingTagCount, pagePendingTags, nameof(CurrentPagePendingTagCount));
+        SetProperty(ref imagesWithPendingTagsCount, pendingImages, nameof(ImagesWithPendingTagsCount));
+        SetProperty(ref untaggedSupportedImageCount, untaggedCount, nameof(UntaggedSupportedImageCount));
         NotifyActionAvailabilityChanged();
     }
 
     private void NotifyActionAvailabilityChanged()
     {
-        OnPropertyChanged(nameof(CanTagMissing));
-        OnPropertyChanged(nameof(CanTagAll));
-        OnPropertyChanged(nameof(CanApply));
-        OnPropertyChanged(nameof(CanApplyCurrentPage));
-        OnPropertyChanged(nameof(CanClearPending));
+        var readyForTagging = IsConfigured && !IsLoading && !IsApplying;
+        var readyForMutations = !IsLoading && !IsApplying;
+
+        SetProperty(ref canTagMissing, readyForTagging && hasTagMissingCandidate, nameof(CanTagMissing));
+        SetProperty(ref canTagAll, readyForTagging && hasTagAllCandidate, nameof(CanTagAll));
+        SetProperty(ref canApply, readyForMutations && totalPendingTagCount > 0, nameof(CanApply));
+        SetProperty(ref canApplyCurrentPage, readyForMutations && currentPagePendingTagCount > 0,
+            nameof(CanApplyCurrentPage));
+        SetProperty(ref canClearPending, readyForMutations && totalPendingTagCount > 0, nameof(CanClearPending));
         OnPropertyChanged(nameof(IsTaggingActive));
     }
 
@@ -1443,16 +1677,19 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
                 oldItem.DeactivateViewer();
         }
 
-        VisibleItems.Clear();
         foreach (var item in nextPageItems)
-        {
             item.ActivateViewer();
-            VisibleItems.Add(item);
-        }
+
+        VisibleItems.ReplaceAll(nextPageItems);
+
+        var pagePendingTags = 0;
+        for (var i = 0; i < nextPageItems.Count; ++i)
+            pagePendingTags += nextPageItems[i].PendingTags.Count;
 
         NotifyPaginationPropertiesChanged();
-        OnPropertyChanged(nameof(CurrentPagePendingTagCount));
-        OnPropertyChanged(nameof(CanApplyCurrentPage));
+        SetProperty(ref currentPagePendingTagCount, pagePendingTags, nameof(CurrentPagePendingTagCount));
+        SetProperty(ref canApplyCurrentPage, !IsLoading && !IsApplying && pagePendingTags > 0,
+            nameof(CanApplyCurrentPage));
     }
 
     private void ClearItems()
@@ -1463,6 +1700,14 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
         VisibleItems.Clear();
         filteredItems.Clear();
         itemsByMediaId.Clear();
+        warningRawTagsByMedia.Clear();
+        if (Warnings.Count > 0)
+        {
+            Warnings.Clear();
+            OnPropertyChanged(nameof(HasWarnings));
+            OnPropertyChanged(nameof(WarningsButtonText));
+        }
+
         foreach (var item in allItems)
             item.Dispose();
 
@@ -1472,8 +1717,7 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
         OnPropertyChanged(nameof(CurrentPage));
         OnPropertyChanged(nameof(TotalPages));
         NotifyPaginationPropertiesChanged();
-        OnPropertyChanged(nameof(CurrentPagePendingTagCount));
-        OnPropertyChanged(nameof(CanApplyCurrentPage));
+        UpdateSummaryProperties();
     }
 
     private async Task<string> ResolveMediaCollectionNameAsync(long mediaId)

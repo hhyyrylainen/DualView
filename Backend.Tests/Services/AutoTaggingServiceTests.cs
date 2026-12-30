@@ -154,11 +154,13 @@ public class AutoTaggingServiceTests
         database.GetTagAsync(2).Returns(skyTag);
 
         var tagParser = Substitute.For<ITagParser>();
-        tagParser.ParseTag("cat").Returns(new AppliedTag(1) { Tag = catTag, });
-        tagParser.ParseTag("cats").Returns(new AppliedTag(1) { Tag = catTag, });
-        tagParser.ParseTag("blue_sky").Returns((AppliedTag?)null);
-        tagParser.ParseTag("blue sky").Returns(new AppliedTag(2) { Tag = skyTag, });
-        tagParser.ParseTag("made up hallucination").Returns((AppliedTag?)null);
+        tagParser.ParseTagsBatchAsync(Arg.Any<IReadOnlyCollection<string>>(), true)
+            .Returns(new Dictionary<string, AppliedTag>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["cat"] = new AppliedTag(1) { Tag = catTag, },
+                ["cats"] = new AppliedTag(1) { Tag = catTag, },
+                ["blue_sky"] = new AppliedTag(2) { Tag = skyTag, },
+            });
 
         var handler = new StubHttpMessageHandler(request =>
         {

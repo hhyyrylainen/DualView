@@ -327,19 +327,7 @@ public class AutoTaggingService : IAutoTaggingService
 
         foreach (var candidate in candidates)
         {
-            AppliedTag? parsed;
-            if (batchParsed != null)
-            {
-                batchParsed.TryGetValue(candidate, out parsed);
-            }
-            else
-            {
-                parsed = await tagParser.ParseTag(candidate);
-                if (parsed == null && candidate.Contains('_'))
-                    parsed = await tagParser.ParseTag(candidate.Replace('_', ' '));
-            }
-
-            if (parsed != null)
+            if (batchParsed.TryGetValue(candidate, out var parsed))
             {
                 var dto = await CreateAppliedTagDTOAsync(parsed);
                 var canonicalText = AppliedTagText.ToText(dto);
