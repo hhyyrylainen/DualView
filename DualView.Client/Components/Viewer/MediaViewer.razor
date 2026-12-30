@@ -386,7 +386,6 @@
 
         // Loading the extra information isn't waited for, so that quickly moving forward is possible
         _ = ShowAsync(item);
-        lastItemParameter = item;
         await OnItemChanged.InvokeAsync(item);
     }
 

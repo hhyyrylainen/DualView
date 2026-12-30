@@ -134,6 +134,26 @@ public class ViewerTests : WebTestBase
     }
 
     [Test]
+    public async Task OverlayStaysOnBrowsedImage()
+    {
+        await OpenAsync($"/collection/{Shared.Birds.Id}");
+        await Page.Locator(".media-item").First.DblClickAsync();
+        await Expect(Info).ToHaveTextAsync("64x48 (1 / 5)");
+
+        for (var i = 2; i <= 4; ++i)
+        {
+            await Page.Keyboard.PressAsync("ArrowRight");
+            await Expect(Info).ToHaveTextAsync($"64x48 ({i} / 5)");
+
+            // The title and other information update after the image, and that must not change the image
+            await Page.WaitForLoadStateAsync(LoadState.NetworkIdle);
+            await Page.WaitForTimeoutAsync(500);
+            await Expect(Info).ToHaveTextAsync($"64x48 ({i} / 5)");
+            await Expect(Dialog.Locator("h2")).ToContainTextAsync($"({i} / 5)");
+        }
+    }
+
+    [Test]
     public async Task PositionIsKeptWhenImageIsRemoved()
     {
         var collection = await Data.CreateCollectionAsync(TestData.UniqueName("Removing"), 4);
