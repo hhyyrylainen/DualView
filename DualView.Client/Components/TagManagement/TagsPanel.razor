@@ -1,0 +1,431 @@
+@using System.Globalization
+@using System.Net
+@using System.Text.Json
+@inherits LiveComponentBase
+
+<PanelLayout Location="Location" OnLocationChanged="OnLocationChanged" GetUrl="GetUrl" Items="foundTags"
+             SearchLabel="Search Tags" ListLabel="Found Tags" Placeholder="Enter tag name..."
+             EmptyText="@(string.IsNullOrWhiteSpace(Location.Search) ? "Search to find tags" : "Nothing found")">
+    @if (editState != null || missing)
+    {
+        <FormCard @key="Location.Selected" Title="Edit Tag" Working="saving" Missing="missing"
+                  HasNewer="editState?.Newer != null" OnUseNewer="() => editState?.UseNewer()">
+            @if (editState != null)
+            {
+                <TagFields @bind-Value="editState.Current"/>
+                <div class="d-flex justify-content-end gap-2">
+                    @if (!merging)
+                    {
+                        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="BeginMerge">
+                            Merge Into
+                        </button>
+                    }
+                    <button type="button" class="btn btn-primary btn-sm" disabled="@(!editState.HasChanges)"
+                            @onclick="SaveEdited">
+                        Save Changes
+                    </button>
+                </div>
+
+                @if (merging)
+                {
+                    <div class="d-flex flex-wrap justify-content-end gap-2">
+                        <div class="flex-grow-1">
+                            <AutocompleteInput @bind-Value="mergeTarget" Search="SearchTagNames"
+                                               CssClass="form-control-sm" placeholder="Target tag name..."
+                                               aria-label="Target tag"/>
+                        </div>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => merging = false">
+                            Cancel
+                        </button>
+                        <button type="button" class="btn btn-danger btn-sm"
+                                disabled="@string.IsNullOrWhiteSpace(mergeTarget)" @onclick="MergeSelected">
+                            Merge Tag
+                        </button>
+                    </div>
+                }
+            }
+        </FormCard>
+    }
+
+    <FormCard Title="Create New Tag" Working="creating">
+        <TagFields Value="newTag" ValueChanged="ChangeNewTag"/>
+        <button type="button" class="btn btn-primary btn-sm align-self-end"
+                disabled="@string.IsNullOrWhiteSpace(newTag.Name)" @onclick="CreateNew">
+            Create Tag
+        </button>
+    </FormCard>
+</PanelLayout>
+
+@code {
+    private const int SearchDelayMilliseconds = 300;
+
+    private List<(string Key, string Name)>? foundTags;
+    private TagFormData newTag = TagFormData.Empty;
+    private EditState<TagFormData>? editState;
+    private string mergeTarget = string.Empty;
+    private string? shownNewTagName;
+    private string? shownSearch;
+    private string? shownKey;
+    private bool initialized;
+    private bool missing;
+    private bool merging;
+    private bool creating;
+    private bool saving;
+    private int searchVersion;
+    private int editVersion;
+    private int nameVersion;
+
+    [Parameter]
+    [EditorRequired]
+    public required PanelLocation Location { get; set; }
+
+    [Parameter]
+    public EventCallback<PanelLocation> OnLocationChanged { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required Func<PanelLocation, string> GetUrl { get; set; }
+
+    /// <summary>
+    ///   When this changes, it is filled in as the name of the new tag
+    /// </summary>
+    [Parameter]
+    public string? NewTagName { get; set; }
+
+    protected override void Subscribe()
+    {
+        SignalR.OnTagsUpdated += OnTagsUpdated;
+        SignalR.OnTagUpdated += OnTagUpdated;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnTagsUpdated -= OnTagsUpdated;
+        SignalR.OnTagUpdated -= OnTagUpdated;
+    }
+
+    protected override void OnDispose()
+    {
+        ++nameVersion;
+    }
+
+    protected override Task RefreshAsync()
+    {
+        return Task.WhenAll(LoadFoundTags(), LoadEdited());
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // The name is removed from the address once it isn't needed. It must not be filled in again when going back.
+        if (!string.IsNullOrWhiteSpace(NewTagName) && NewTagName != shownNewTagName)
+        {
+            shownNewTagName = NewTagName;
+            newTag = newTag with { Name = NewTagName.Trim() };
+        }
+
+        var tasks = new List<Task>();
+
+        if (!initialized || shownSearch != Location.Search)
+        {
+            shownSearch = Location.Search;
+            tasks.Add(TryAsync("Failed to search tags", LoadFoundTags));
+        }
+
+        if (shownKey != Location.Selected)
+        {
+            shownKey = Location.Selected;
+            editState = null;
+            missing = false;
+            merging = false;
+            tasks.Add(TryAsync("Failed to load tag", LoadEdited));
+        }
+
+        initialized = true;
+        await Task.WhenAll(tasks);
+    }
+
+    /// <summary>
+    ///   The server responds with an empty response instead of null, which can't be read as JSON
+    /// </summary>
+    private static async Task<TagDTO?> GetTagOrNull(Func<Task<TagDTO?>> get)
+    {
+        try
+        {
+            return await get();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string ToKey(long id)
+    {
+        return id.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static bool TryParseKey(string? key, out long id)
+    {
+        return long.TryParse(key, NumberStyles.None, CultureInfo.InvariantCulture, out id);
+    }
+
+    private async Task LoadFoundTags()
+    {
+        var version = ++searchVersion;
+        List<TagDTO> found = [];
+
+        // The server doesn't allow empty searches
+        if (!string.IsNullOrWhiteSpace(shownSearch))
+            found = await Database.SearchTagsWildcardAsync(shownSearch);
+
+        if (version == searchVersion)
+            foundTags = found.Select(t => (ToKey(t.Id), t.Name)).ToList();
+    }
+
+    private async Task<List<string>> SearchTagNames(string search)
+    {
+        var found = await Database.SearchTagsWildcardAsync(search);
+        return found.Select(t => t.Name).Where(n => n != editState?.Current.Name).ToList();
+    }
+
+    /// <summary>
+    ///   Loads the latest data of the selected tag, but keeps unsaved changes
+    /// </summary>
+    private async Task LoadEdited()
+    {
+        var version = ++editVersion;
+
+        if (shownKey == null)
+            return;
+
+        var latest = TryParseKey(shownKey, out var id) ? await LoadFormData(id) : null;
+
+        // Partially saved changes would look like they were made by someone else
+        if (version != editVersion || saving)
+            return;
+
+        missing = latest == null;
+
+        if (latest == null)
+        {
+            // Unsaved text is kept so that it can still be copied
+            if (editState is { HasChanges: false })
+                editState = null;
+        }
+        else if (editState == null)
+        {
+            editState = new EditState<TagFormData>(latest);
+        }
+        else
+        {
+            editState.Update(latest);
+        }
+    }
+
+    private async Task<TagFormData?> LoadFormData(long id)
+    {
+        var tag = await GetTagOrNull(() => Database.GetTagAsync(id));
+        if (tag == null)
+            return null;
+
+        var aliases = Database.GetTagAliasesAsync(id);
+        var implies = Database.GetTagImpliesAsync(id);
+        await Task.WhenAll(aliases, implies);
+
+        return new TagFormData(tag.Name, tag.Category, tag.Description ?? string.Empty,
+            string.Join('\n', await aliases), string.Join('\n', (await implies).Select(t => t.Name)));
+    }
+
+    /// <summary>
+    ///   Shows existing tags with a similar name while typing the name of a new tag
+    /// </summary>
+    private async Task ChangeNewTag(TagFormData value)
+    {
+        var nameChanged = value.Name != newTag.Name;
+        newTag = value;
+
+        if (!nameChanged)
+            return;
+
+        var version = ++nameVersion;
+
+        if (string.IsNullOrWhiteSpace(value.Name))
+            return;
+
+        await Task.Delay(SearchDelayMilliseconds);
+
+        if (version == nameVersion)
+            await OnLocationChanged.InvokeAsync(Location with { Search = value.Name.ToLowerInvariant() });
+    }
+
+    private async Task CreateNew()
+    {
+        if (creating)
+            return;
+
+        creating = true;
+        try
+        {
+            await TryAsync("Failed to create tag", async () =>
+            {
+                var data = newTag;
+                var impliedTagIds = await ParseImpliedTagIds(data);
+                var aliases = data.ParseAliases();
+                await EnsureAliasesAvailable(aliases, null);
+
+                var tagId = await Database.CreateTagAsync(data.Name, data.Category);
+                await Database.UpdateTagAsync(tagId, data.Name, data.Description, data.Category, null);
+
+                foreach (var alias in aliases)
+                    await Database.CreateTagAliasAsync(tagId, alias);
+
+                foreach (var impliedTagId in impliedTagIds)
+                    await Database.AddTagImplicationAsync(tagId, impliedTagId);
+
+                newTag = TagFormData.Empty;
+
+                // Removes the name of the new tag from the address, as otherwise reloading the page would fill it again
+                if (NewTagName != null)
+                    await OnLocationChanged.InvokeAsync(Location);
+
+                await LoadFoundTags();
+            });
+        }
+        finally
+        {
+            creating = false;
+        }
+    }
+
+    private Task SaveEdited()
+    {
+        return ChangeEdited("Failed to save tag", async (tagId, data) =>
+        {
+            var newImpliedTagIds = await ParseImpliedTagIds(data);
+            var currentAliases = await Database.GetTagAliasesAsync(tagId);
+            var currentImplies = await Database.GetTagImpliesAsync(tagId);
+            var newAliases = data.ParseAliases();
+            var addedAliases = newAliases.Except(currentAliases).ToList();
+            await EnsureAliasesAvailable(addedAliases, tagId);
+
+            await Database.UpdateTagAsync(tagId, data.Name, data.Description, data.Category, null);
+
+            foreach (var alias in addedAliases)
+                await Database.CreateTagAliasAsync(tagId, alias);
+
+            foreach (var alias in currentAliases.Except(newAliases))
+                await Database.DeleteTagAliasAsync(tagId, alias);
+
+            foreach (var impliedTagId in newImpliedTagIds.Except(currentImplies.Select(t => t.Id)))
+                await Database.AddTagImplicationAsync(tagId, impliedTagId);
+
+            foreach (var impliedTagId in currentImplies.Select(t => t.Id).Except(newImpliedTagIds))
+                await Database.RemoveTagImplicationAsync(tagId, impliedTagId);
+        });
+    }
+
+    private void BeginMerge()
+    {
+        mergeTarget = string.Empty;
+        merging = true;
+    }
+
+    private Task MergeSelected()
+    {
+        return ChangeEdited("Failed to merge tag", async (tagId, _) =>
+        {
+            var target = await GetTagOrNull(() => Database.GetTagByNameAsync(mergeTarget.Trim())) ??
+                throw new ArgumentException("The target tag was not found.");
+
+            await Database.MergeTagAsync(tagId, target.Id);
+
+            if (shownKey == ToKey(tagId))
+                await OnLocationChanged.InvokeAsync(Location with { Selected = null });
+        });
+    }
+
+    /// <summary>
+    ///   Runs an operation that changes the selected tag, and then shows the latest data
+    /// </summary>
+    private async Task ChangeEdited(string errorTitle, Func<long, TagFormData, Task> action)
+    {
+        if (saving || editState == null || !TryParseKey(shownKey, out var tagId))
+            return;
+
+        var changed = editState;
+        saving = true;
+        try
+        {
+            // The user may have already selected something else when this completes
+            if (await TryAsync(errorTitle, () => action(tagId, changed.Current)) && editState == changed)
+                editState = null;
+        }
+        finally
+        {
+            saving = false;
+        }
+
+        // Also gets the changes that were ignored during the saving
+        await TryAsync("Failed to refresh tags", RefreshAsync);
+    }
+
+    /// <summary>
+    ///   Checks that none of the given aliases are already used by another tag, so that problems are detected before
+    ///   any changes are made
+    /// </summary>
+    /// <param name="aliases">Normalized aliases to check</param>
+    /// <param name="ownerTagId">The tag the aliases are for, or null if the tag doesn't exist yet</param>
+    /// <exception cref="ArgumentException">If an alias is already in use</exception>
+    private async Task EnsureAliasesAvailable(List<string> aliases, long? ownerTagId)
+    {
+        foreach (var alias in aliases)
+        {
+            var existingTagId = await Database.GetTagIdByAliasAsync(alias);
+            if (existingTagId is not { } id || id == ownerTagId)
+                continue;
+
+            var existingTag = await GetTagOrNull(() => Database.GetTagAsync(id));
+            throw new ArgumentException(
+                $"Alias '{alias}' is already used by tag '{existingTag?.Name ?? $"ID {id}"}'.");
+        }
+    }
+
+    private async Task<List<long>> ParseImpliedTagIds(TagFormData data)
+    {
+        var impliedTagIds = new List<long>();
+
+        foreach (var text in data.GetImpliedTexts())
+        {
+            AppliedTagDTO? parsed;
+            try
+            {
+                parsed = await Database.ParseTagAsync(text);
+            }
+            catch (HttpRequestException e) when (e.StatusCode is HttpStatusCode.BadRequest or
+                                                     HttpStatusCode.InternalServerError)
+            {
+                // The server responds with an error for some texts that aren't valid tags
+                parsed = null;
+            }
+
+            if (parsed == null)
+                throw new ArgumentException($"Could not parse implied tag '{text}'.");
+
+            if (!impliedTagIds.Contains(parsed.TagId))
+                impliedTagIds.Add(parsed.TagId);
+        }
+
+        return impliedTagIds;
+    }
+
+    private void OnTagsUpdated()
+    {
+        RunInBackground("Failed to refresh tags", RefreshAsync);
+    }
+
+    private void OnTagUpdated(long id)
+    {
+        if (shownKey == ToKey(id))
+            RunInBackground("Failed to refresh tag", LoadEdited);
+    }
+}

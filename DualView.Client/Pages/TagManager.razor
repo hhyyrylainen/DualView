@@ -1,17 +1,109 @@
 @page "/tags"
-@inherits LiveComponentBase
+@using DualView.Client.Components.TagManagement
+@inject NavigationManager Navigation
 
 <PageTitle>DualView - Tag Manager</PageTitle>
 
-<div class="container-fluid py-3">
-    <h1 class="h4">Tag Manager</h1>
-    <p class="text-secondary">This page is not implemented yet.</p>
+<div class="tag-manager">
+    <h1 class="visually-hidden">Tag Manager</h1>
+
+    <nav class="nav nav-tabs tag-manager-tabs" aria-label="Tag manager">
+        @foreach (var (id, title) in Tabs)
+        {
+            <a class="nav-link @(id == CurrentTab ? "active" : null)" href="@GetUrl(id, locations[id])"
+               aria-current="@(id == CurrentTab ? "page" : null)">
+                @title
+            </a>
+        }
+    </nav>
+
+    @* All tabs always exist so that changing tabs doesn't lose anything that was typed *@
+    <section class="tag-manager-tab" hidden="@(CurrentTab != TagsTab)" aria-label="Tags">
+        <TagsPanel Location="locations[TagsTab]" OnLocationChanged="l => ChangeLocation(TagsTab, l)"
+                   GetUrl="l => GetUrl(TagsTab, l)" NewTagName="@NewTag"/>
+    </section>
+    <section class="tag-manager-tab" hidden="@(CurrentTab != SuperAliasesTab)" aria-label="Super Aliases">
+        <SuperAliasesPanel Location="locations[SuperAliasesTab]"
+                           OnLocationChanged="l => ChangeLocation(SuperAliasesTab, l)"
+                           GetUrl="l => GetUrl(SuperAliasesTab, l)"/>
+    </section>
+    <section class="tag-manager-tab" hidden="@(CurrentTab != ModifiersTab)" aria-label="Modifiers">
+        <ModifiersPanel Location="locations[ModifiersTab]" OnLocationChanged="l => ChangeLocation(ModifiersTab, l)"
+                        GetUrl="l => GetUrl(ModifiersTab, l)"/>
+    </section>
 </div>
 
 @code {
+    private const string PageAddress = "tags";
+    private const string TagsTab = "tags";
+    private const string SuperAliasesTab = "super-aliases";
+    private const string ModifiersTab = "modifiers";
+
+    private static readonly (string Id, string Title)[] Tabs =
+    [
+        (TagsTab, "Tags"),
+        (SuperAliasesTab, "Super Aliases"),
+        (ModifiersTab, "Modifiers"),
+    ];
+
+    /// <summary>
+    ///   The address only has the location of the current tab, so this remembers the locations of the other ones
+    /// </summary>
+    private readonly Dictionary<string, PanelLocation> locations =
+        Tabs.ToDictionary(t => t.Id, _ => new PanelLocation(null, null));
+
     /// <summary>
     ///   Name of a new tag to start creating
     /// </summary>
     [SupplyParameterFromQuery(Name = "new")]
     public string? NewTag { get; set; }
+
+    [SupplyParameterFromQuery(Name = "tab")]
+    public string? TabParameter { get; set; }
+
+    [SupplyParameterFromQuery(Name = "search")]
+    public string? SearchText { get; set; }
+
+    /// <summary>
+    ///   What is being edited: ID of a tag or a modifier, or the text of a super alias
+    /// </summary>
+    [SupplyParameterFromQuery(Name = "selected")]
+    public string? Selected { get; set; }
+
+    private string CurrentTab => Tabs.Any(t => t.Id == TabParameter) ? TabParameter! : TagsTab;
+
+    protected override void OnParametersSet()
+    {
+        var search = SearchText;
+
+        // Shows the already existing similar tags, like when typing the name
+        if (search == null && CurrentTab == TagsTab && !string.IsNullOrWhiteSpace(NewTag))
+            search = NewTag.Trim().ToLowerInvariant();
+
+        locations[CurrentTab] = new PanelLocation(search, Selected);
+    }
+
+    private string GetUrl(string tab, PanelLocation location)
+    {
+        return Navigation.GetUriWithQueryParameters(PageAddress, new Dictionary<string, object?>
+        {
+            ["tab"] = tab == TagsTab ? null : tab,
+            ["search"] = string.IsNullOrWhiteSpace(location.Search) ? null : location.Search,
+            ["selected"] = location.Selected,
+        });
+    }
+
+    private void ChangeLocation(string tab, PanelLocation location)
+    {
+        // Text fields report their last changes also when this page is being left
+        if (Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0] != PageAddress)
+            return;
+
+        // Only the start and end of a search are separate steps in the browser history
+        var replace = string.IsNullOrEmpty(locations[tab].Search) == string.IsNullOrEmpty(location.Search);
+        locations[tab] = location;
+
+        if (tab == CurrentTab)
+            Navigation.NavigateTo(GetUrl(tab, location), replace: replace);
+    }
 }
