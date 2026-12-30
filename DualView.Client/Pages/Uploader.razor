@@ -1,12 +1,362 @@
 @page "/upload"
+@using System.Diagnostics.CodeAnalysis
+@using System.Globalization
+@using DualView.Client.Components.Uploads
 @inherits LiveComponentBase
+@implements IAsyncDisposable
+@inject ILogger<Uploader> Logger
+@inject ScriptLoader Scripts
+@inject ViewerService Viewer
 
 <PageTitle>DualView - Upload</PageTitle>
 
-<div class="container-fluid py-3">
-    <h1 class="h4">Upload</h1>
-    <p class="text-secondary">This page is not implemented yet.</p>
+<NavigationLock ConfirmExternalNavigation="HasUnfinishedFiles" OnBeforeInternalNavigation="OnLeaving"/>
+
+<div class="uploader">
+    <div class="top-bar">
+        <h1 class="visually-hidden">Upload</h1>
+        <div class="menus" role="toolbar" aria-label="Upload actions">
+            <input type="file" multiple class="visually-hidden file-input" id="upload-files" disabled="@uploading"
+                   @ref="fileInput"/>
+            <label class="btn btn-outline-primary btn-sm @(uploading ? "disabled" : null)" for="upload-files">
+                Add files
+            </label>
+            <MenuButton Text="Edit">
+                <MenuItem OnClick="SelectAll">Select All</MenuItem>
+                <MenuItem OnClick="() => selection.Clear()">Clear Selection</MenuItem>
+                <MenuItem OnClick="RemoveSelected">Remove Selected</MenuItem>
+                <hr class="dropdown-divider"/>
+                <MenuItem OnClick="ReverseItems" Disabled="uploading">Reverse Items</MenuItem>
+            </MenuButton>
+            <a class="btn btn-outline-secondary btn-sm" href="import">Manage Imports</a>
+        </div>
+        <div class="section-name">
+            <AutocompleteInput @bind-Value="sectionName" Search="s => Database.SearchUploadTargetNamesAsync(s)"
+                               MinimumLength="3" CssClass="form-control-sm" disabled="@uploading"
+                               placeholder="Upload section name (optional, blank means current section)"
+                               title="Upload section name (optional, blank means current section)"
+                               aria-label="Upload section name"/>
+        </div>
+    </div>
+
+    <div class="files">
+        @if (items.Count > 0)
+        {
+            <MediaGrid Items="items" Selection="selection" RangeMode="RangeSelectionMode.Backwards"
+                       OnOpen="i => Viewer.Show(i, browse)" Label="Files to upload" ItemWidth="150" ItemHeight="220">
+                <AfterItem Context="item">
+                    @{
+                        var entry = entriesById[item.Id];
+                    }
+                    <span class="file-status status-@entry.Status.ToString().ToLowerInvariant()"
+                          title="@(entry.Error ?? entry.StatusText)">@entry.StatusText</span>
+                </AfterItem>
+            </MediaGrid>
+        }
+        else
+        {
+            <p class="files-message">Add files or drop them here</p>
+        }
+    </div>
+
+    @if (uploading)
+    {
+        <progress class="upload-progress" max="1" value="@progress.ToString(CultureInfo.InvariantCulture)"
+                  aria-label="Upload progress"></progress>
+    }
+
+    <footer class="bottom-bar">
+        <div class="details">
+            @if (entries.Count > 0)
+            {
+                <span class="file-count">@FormatFiles(entries.Count), @selection.Count selected</span>
+            }
+            <span class="upload-message" role="status">@message</span>
+        </div>
+        <div class="bottom-actions">
+            <label>
+                <input type="checkbox" class="form-check-input" @bind="removeAfterUpload"/>
+                Remove after upload
+            </label>
+            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="RemoveAll">Clear All</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="SelectAll">Select All</button>
+            @if (!uploading && entries.Any(CanRetry))
+            {
+                <button type="button" class="btn btn-outline-primary btn-sm" @onclick="() => Upload(CanRetry)">
+                    Retry failed
+                </button>
+            }
+            <button type="button" class="btn btn-primary btn-sm" disabled="@(uploading || !entries.Any(IsReady))"
+                    @onclick="() => Upload(IsReady)">
+                Upload
+            </button>
+        </div>
+    </footer>
 </div>
 
 @code {
+    private readonly GridSelection selection = new();
+    private readonly ListBrowse browse;
+
+    private ElementReference fileInput;
+    private ScriptModule? module;
+    private ScriptModule? fileList;
+    private DotNetObjectReference<Uploader>? self;
+
+    private List<UploadEntry> entries = [];
+    private Dictionary<long, UploadEntry> entriesById = [];
+
+    // Same as the entries, but in the format the grid wants
+    private List<MediaItem> items = [];
+
+    private string sectionName = string.Empty;
+    private bool removeAfterUpload = true;
+    private bool uploading;
+    private double progress;
+    private string? message;
+
+    public Uploader()
+    {
+        browse = new ListBrowse(() => items, selection);
+    }
+
+    private bool HasUnfinishedFiles => entries.Any(e => e.Status != UploadStatus.Done);
+
+    [JSInvokable]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.All, typeof(ChosenFile))]
+    public async Task OnFilesChosen(ChosenFile[] files)
+    {
+        await TryAsync("Failed to add files", () => AddFiles(files));
+
+        if (!Disposed)
+            StateHasChanged();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Dispose();
+
+        if (fileList != null)
+        {
+            // Also releases all of the files
+            await fileList.InvokeVoidAsync("dispose");
+            await fileList.DisposeAsync();
+        }
+
+        if (module != null)
+            await module.DisposeAsync();
+
+        self?.Dispose();
+    }
+
+    protected override void Subscribe()
+    {
+        selection.OnChanged += OnSelectionChanged;
+    }
+
+    protected override void Unsubscribe()
+    {
+        selection.OnChanged -= OnSelectionChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        self = DotNetObjectReference.Create(this);
+        module = Scripts.Get("./Pages/Uploader.razor.js");
+        fileList = module.GetObject("createFileList", fileInput, self);
+
+        // Any call creates the object, which starts listening to new files
+        await fileList.InvokeVoidAsync("release", Array.Empty<long>());
+    }
+
+    private static string FormatFiles(int count)
+    {
+        return count == 1 ? "1 file" : $"{count} files";
+    }
+
+    private static bool CanRetry(UploadEntry entry)
+    {
+        return entry is { Status: UploadStatus.Failed, CanUpload: true };
+    }
+
+    private bool IsReady(UploadEntry entry)
+    {
+        return entry.CanUpload && selection.IsSelected(entry.Id);
+    }
+
+    private async Task AddFiles(ChosenFile[] files)
+    {
+        var supported = files.Where(f => UploadEntry.GetMediaType(f.Name) != null).ToList();
+        var skipped = files.Length - supported.Count;
+        message = skipped > 0 ? $"Skipped {FormatFiles(skipped)} of an unsupported type" : null;
+
+        var existing = entries.Select(e => e.Identity).ToHashSet();
+        var duplicates = supported.Where(f => existing.Contains(UploadEntry.GetIdentity(f))).ToHashSet();
+
+        if (duplicates.Count > 0)
+        {
+            var addDuplicates = await Dialogs.ShowConfirmation("Duplicate files",
+                $"{duplicates.Count} of the selected files are already in the upload list. Add them anyway?") == true;
+
+            if (Disposed)
+                return;
+
+            if (!addDuplicates)
+                supported.RemoveAll(duplicates.Contains);
+        }
+
+        var added = supported.Select(f => new UploadEntry(f, UploadEntry.GetMediaType(f.Name)!.Value)).ToList();
+        SetEntries(entries.Concat(added).ToList());
+        selection.SelectAll(added.Select(e => e.Item));
+
+        await ReleaseFiles(files.Except(supported).Select(f => f.Id));
+    }
+
+    private void SetEntries(List<UploadEntry> newEntries)
+    {
+        entries = newEntries;
+        entriesById = newEntries.ToDictionary(e => e.Id);
+        items = newEntries.Select(e => e.Item).ToList();
+        selection.RemoveMissing(items);
+    }
+
+    /// <summary>
+    ///   Without this the browser would keep the previews in memory for as long as the app is open
+    /// </summary>
+    private async Task ReleaseFiles(IEnumerable<long> ids)
+    {
+        var released = ids.ToArray();
+
+        if (released.Length > 0 && fileList != null)
+            await fileList.InvokeVoidAsync("release", released);
+    }
+
+    private async Task Remove(Func<UploadEntry, bool> isRemoved)
+    {
+        // The current upload can't be canceled, so removing it would only hide that it is still going to be added
+        var removed = entries.Where(e => e.Status != UploadStatus.Uploading && isRemoved(e)).ToHashSet();
+        SetEntries(entries.Where(e => !removed.Contains(e)).ToList());
+        await ReleaseFiles(removed.Select(e => e.Id));
+    }
+
+    private Task RemoveSelected()
+    {
+        return Remove(e => selection.IsSelected(e.Id));
+    }
+
+    private Task RemoveAll()
+    {
+        return Remove(_ => true);
+    }
+
+    private void SelectAll()
+    {
+        selection.SelectAll(items);
+    }
+
+    private void ReverseItems()
+    {
+        SetEntries(ListOrderUtils.ReverseItems(entries, e => selection.IsSelected(e.Id)));
+    }
+
+    private async Task Upload(Func<UploadEntry, bool> isIncluded)
+    {
+        if (uploading)
+            return;
+
+        var queue = entries.Where(isIncluded).ToList();
+        if (queue.Count == 0)
+            return;
+
+        var target = sectionName;
+        var uploaded = 0;
+        var failed = 0;
+        uploading = true;
+        progress = 0;
+
+        // One at a time, as the server adds the files to the section in the order they arrive
+        for (var i = 0; i < queue.Count; ++i)
+        {
+            var entry = queue[i];
+
+            // May have been removed while uploading the earlier files
+            if (entriesById.ContainsKey(entry.Id))
+            {
+                message = $"Uploading {i + 1} / {queue.Count}";
+                entry.SetStatus(UploadStatus.Uploading);
+                StateHasChanged();
+
+                try
+                {
+                    await UploadFile(entry.File, target);
+                    entry.SetStatus(UploadStatus.Done);
+                    ++uploaded;
+                }
+                catch (Exception e)
+                {
+                    // Leaving the page releases the files
+                    if (Disposed)
+                        return;
+
+                    Logger.LogError(e, "Failed to upload file {File}", entry.File.Name);
+                    entry.SetFailed(e.Message);
+                    ++failed;
+                }
+
+                if (Disposed)
+                    return;
+            }
+
+            progress = (i + 1.0) / queue.Count;
+            StateHasChanged();
+        }
+
+        uploading = false;
+        message = failed > 0
+            ? $"Uploaded {FormatFiles(uploaded)}, {failed} failed"
+            : $"Uploaded {FormatFiles(uploaded)}";
+
+        if (removeAfterUpload)
+            await Remove(e => e.Status == UploadStatus.Done);
+    }
+
+    private async Task UploadFile(ChosenFile file, string target)
+    {
+        await using var data = await fileList!.InvokeAsync<IJSStreamReference>("getFile", file.Id) ??
+            throw new IOException("Failed to read the file");
+        await using var stream = await data.OpenReadStreamAsync(UploadEntry.MaxFileSize);
+
+        // Browsers don't give the path, so the name is used as the source
+        await BackendAPI.ImportMedia(file.Name, stream, target, file.Name);
+    }
+
+    private async Task OnLeaving(LocationChangingContext context)
+    {
+        // Opening and closing the viewer only changes the end of the address
+        if (!HasUnfinishedFiles || GetAddressWithoutFragment(context.TargetLocation) ==
+            GetAddressWithoutFragment(Navigation.Uri))
+        {
+            return;
+        }
+
+        var question = uploading
+            ? "Files are still being uploaded. Leaving this page stops the upload. Leave anyway?"
+            : "The upload list has files that have not been uploaded. Leaving this page clears the list. Leave anyway?";
+
+        if (await Dialogs.ShowConfirmation("Leave upload?", question) != true)
+            context.PreventNavigation();
+    }
+
+    private string GetAddressWithoutFragment(string address)
+    {
+        return Navigation.ToAbsoluteUri(address).GetLeftPart(UriPartial.Query);
+    }
+
+    private void OnSelectionChanged()
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
 }
