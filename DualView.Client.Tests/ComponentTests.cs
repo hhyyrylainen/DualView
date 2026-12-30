@@ -173,6 +173,53 @@ public class ComponentTests : WebTestBase
         await Expect(Item(2)).ToHaveAttributeAsync("aria-selected", "true");
     }
 
+    /// <summary>
+    ///   A real click is slower than the default one in tests, so there is time for things to happen before the release
+    /// </summary>
+    [Test]
+    public async Task ContextMenuStaysOpenAfterSlowClick()
+    {
+        await OpenTestPageAsync();
+        var menu = Page.Locator(".menu:popover-open");
+
+        foreach (var number in new[] { 3, 2 })
+        {
+            // The second time the menu of the other item is still open, but it doesn't cover this item. The mouse moves a
+            // bit away from where the menu opens before the release.
+            var area = (await Item(number).BoundingBoxAsync())!;
+            var x = area.X + area.Width / 2;
+            var y = area.Y + area.Height / 2;
+            await Page.Mouse.MoveAsync(x, y);
+            await Page.Mouse.DownAsync(new() { Button = MouseButton.Right });
+            await Page.WaitForTimeoutAsync(300);
+
+            // Firefox would close a menu that is already open when the button is released. Other browsers don't, so this
+            // is checked separately.
+            var edit = menu.Locator($"[href='edit/{Shared.Large.MediaIds[number - 1]}']");
+            await Expect(edit).ToHaveCountAsync(0);
+            await Page.Mouse.MoveAsync(x - 10, y - 10);
+            await Page.Mouse.UpAsync(new() { Button = MouseButton.Right });
+            await Page.WaitForTimeoutAsync(300);
+            await Expect(menu).ToHaveCountAsync(1);
+            await Expect(edit).ToBeVisibleAsync();
+        }
+
+        await Page.Mouse.ClickAsync(2, 2);
+        await Expect(menu).ToHaveCountAsync(0);
+    }
+
+    [Test]
+    public async Task ContextMenuWorksWithKeyboard()
+    {
+        await OpenTestPageAsync();
+        var menu = Page.Locator(".menu:popover-open");
+        await Item(4).FocusAsync();
+        await Page.Keyboard.PressAsync("ContextMenu");
+        await Expect(menu).ToHaveCountAsync(1);
+        await Page.Keyboard.PressAsync("Escape");
+        await Expect(menu).ToHaveCountAsync(0);
+    }
+
     [Test]
     public async Task ItemsCanBeDragged()
     {

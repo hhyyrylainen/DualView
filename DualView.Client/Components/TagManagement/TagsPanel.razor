@@ -5,6 +5,14 @@
 <PanelLayout Location="Location" OnLocationChanged="OnLocationChanged" GetUrl="GetUrl" Items="foundTags"
              SearchLabel="Search Tags" ListLabel="Found Tags" Placeholder="Enter tag name..."
              EmptyText="@(string.IsNullOrWhiteSpace(Location.Search) ? "Search to find tags" : "Nothing found")">
+    <FormCard Title="Create New Tag" Working="creating">
+        <TagFields Value="newTag" ValueChanged="ChangeNewTag"/>
+        <button type="button" class="btn btn-primary btn-sm align-self-end"
+                disabled="@string.IsNullOrWhiteSpace(newTag.Name)" @onclick="CreateNew">
+            Create Tag
+        </button>
+    </FormCard>
+
     @if (editState != null || missing)
     {
         <FormCard @key="Location.Selected" Title="Edit Tag" Working="saving" Missing="missing"
@@ -45,14 +53,6 @@
             }
         </FormCard>
     }
-
-    <FormCard Title="Create New Tag" Working="creating">
-        <TagFields Value="newTag" ValueChanged="ChangeNewTag"/>
-        <button type="button" class="btn btn-primary btn-sm align-self-end"
-                disabled="@string.IsNullOrWhiteSpace(newTag.Name)" @onclick="CreateNew">
-            Create Tag
-        </button>
-    </FormCard>
 </PanelLayout>
 
 @code {

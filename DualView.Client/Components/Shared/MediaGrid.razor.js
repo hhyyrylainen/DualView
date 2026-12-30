@@ -195,6 +195,7 @@ function cancelLoading(element) {
 
 function addInputListeners(container, component, signal, hasCustomOpen) {
     const isSelectable = () => container.classList.contains("selectable");
+    const afterRelease = createReleaseWaiter(container, signal);
 
     container.addEventListener("click", event => {
         const item = getItem(event.target);
@@ -237,11 +238,45 @@ function addInputListeners(container, component, signal, hasCustomOpen) {
             y = area.top + area.height / 2;
         }
 
-        component.invokeMethodAsync("OnMenuRequested", item.dataset.key, x, y);
+        const key = item.dataset.key;
+        afterRelease(() => component.invokeMethodAsync("OnMenuRequested", key, x, y));
     }, {signal});
 
     container.addEventListener("keydown", event => onKeyDown(container, component, isSelectable(), event), {signal});
     container.addEventListener("pointerdown", event => startPossibleDrag(container, event), {signal});
+}
+
+/**
+ * Creates a function that runs a callback once no mouse button or finger is held down. On some systems the contextmenu
+ * event comes already when the button is pressed, and browsers can close a menu opened then when the button is released,
+ * as that is a click outside of the menu.
+ */
+function createReleaseWaiter(container, signal) {
+    let pressed = false;
+    let waiting = null;
+
+    const onReleased = () => {
+        pressed = false;
+
+        // The browser closes menus only after this event
+        if (waiting)
+            setTimeout(waiting);
+
+        waiting = null;
+    };
+
+    // The release isn't reported when the browser's own menu opens, which is the case with shift
+    container.addEventListener("pointerdown", event => pressed = !event.shiftKey, {capture: true, signal});
+    window.addEventListener("pointerup", onReleased, {capture: true, signal});
+    window.addEventListener("pointercancel", onReleased, {capture: true, signal});
+
+    return callback => {
+        if (pressed) {
+            waiting = callback;
+        } else {
+            callback();
+        }
+    };
 }
 
 function onKeyDown(container, component, selectable, event) {

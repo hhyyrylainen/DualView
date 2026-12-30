@@ -1,9 +1,11 @@
 const MARGIN = 4;
 const ITEM_SELECTOR = "[role^=menuitem]:not(:disabled)";
 
+/**
+ * No mouse button should be down when this is called, as releasing it could count as a click outside of the menu
+ */
 export function showAt(menu, x, y) {
-    // The mouse needs to be inside the menu, otherwise releasing the button counts as clicking outside of it
-    show(menu, x - 1, y - 1, y + 1);
+    show(menu, x, y, y);
 }
 
 export function showBelow(menu, anchor) {

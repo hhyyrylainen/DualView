@@ -295,6 +295,34 @@ public class TagManagerTests : WebTestBase
         await Expect(Found).ToHaveCountAsync(0);
     }
 
+    /// <summary>
+    ///   The order is the same as in the desktop app
+    /// </summary>
+    [Test]
+    public async Task CreatingIsAboveEditing()
+    {
+        var name = UniqueTag("ordered");
+        await CreateTagAsync(name);
+        await Server.Database.CreateTagModifierAsync(name);
+        await Server.Database.CreateTagSuperAliasAsync($"{name} alias", name);
+        await OpenAsync("/tags");
+
+        foreach (var (tab, title) in new[]
+                 {
+                     ("Tags", "Tag"),
+                     ("Super Aliases", "Super Alias"),
+                     ("Modifiers", "Modifier"),
+                 })
+        {
+            await Page.GetByRole(AriaRole.Link, new() { Name = tab, Exact = true }).Last.ClickAsync();
+            await SearchField.FillAsync(name);
+            await Found.First.ClickAsync();
+            await Expect(Page.Locator(".form-card").Filter(new() { Visible = true }).Locator("h2"))
+                .ToHaveTextAsync([$"Create New {title}", $"Edit {title}"]);
+            await SaveAllScreenshotsAsync($"order-{title.Replace(' ', '-')}");
+        }
+    }
+
     [Test]
     public async Task ModifiersCanBeManaged()
     {

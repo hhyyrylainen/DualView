@@ -1,5 +1,5 @@
 @* A list of actions that opens on top of everything else. Use MenuButton for a button that opens a menu. For a context
-   menu call ShowAtAsync with the position from the contextmenu event. *@
+   menu call ShowAt with the position from the contextmenu event. *@
 @implements IAsyncDisposable
 @inject ScriptLoader Scripts
 
@@ -26,7 +26,7 @@
     public required RenderFragment ChildContent { get; set; }
 
     /// <summary>
-    ///   Shows the menu at a point in the browser window
+    ///   Shows the menu at a point in the browser window. Mouse buttons need to be released before this.
     /// </summary>
     public void ShowAt(double x, double y)
     {
