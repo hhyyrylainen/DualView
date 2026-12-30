@@ -9,6 +9,8 @@ namespace DualView.Client.Services;
 /// </summary>
 public sealed class MediaVersions : IDisposable
 {
+    private const int CoverUpdateDelayMilliseconds = 1000;
+
     private readonly ISignalRService signalR;
     private readonly Dictionary<string, int> versions = new();
 
@@ -17,11 +19,22 @@ public sealed class MediaVersions : IDisposable
     /// </summary>
     private int generalVersion;
 
+    /// <summary>
+    ///   Changes when the cover image of any collection may look different, as it isn't known which media are covers
+    /// </summary>
+    private int coverVersion;
+
+    private bool coverUpdateScheduled;
+    private bool disposed;
+
     public MediaVersions(ISignalRService signalR)
     {
         this.signalR = signalR;
         signalR.OnMediaUpdated += OnMediaUpdated;
-        signalR.OnCollectionContentsUpdated += OnCollectionContentsUpdated;
+        signalR.OnCollectionContentsUpdated += OnCollectionChanged;
+
+        // The order of items may have changed
+        signalR.OnCollectionUpdated += OnCollectionChanged;
         signalR.OnConnectionRestored += OnConnectionRestored;
     }
 
@@ -39,8 +52,10 @@ public sealed class MediaVersions : IDisposable
 
     public void Dispose()
     {
+        disposed = true;
         signalR.OnMediaUpdated -= OnMediaUpdated;
-        signalR.OnCollectionContentsUpdated -= OnCollectionContentsUpdated;
+        signalR.OnCollectionContentsUpdated -= OnCollectionChanged;
+        signalR.OnCollectionUpdated -= OnCollectionChanged;
         signalR.OnConnectionRestored -= OnConnectionRestored;
     }
 
@@ -56,15 +71,39 @@ public sealed class MediaVersions : IDisposable
             return url;
 
         var version = generalVersion + versions.GetValueOrDefault(item.Key);
+
+        if (item.Type == MediaItemType.Collection)
+            version += coverVersion;
+
         return version == 0 ? url : $"{url}?v={version}";
     }
 
     private void OnMediaUpdated(long id)
     {
         IncreaseVersion(MediaItemType.Media, id);
+        _ = UpdateCoversAsync();
     }
 
-    private void OnCollectionContentsUpdated(long id)
+    /// <summary>
+    ///   Waits for a moment, as an action for multiple media sends an update for each of them
+    /// </summary>
+    private async Task UpdateCoversAsync()
+    {
+        if (coverUpdateScheduled)
+            return;
+
+        coverUpdateScheduled = true;
+        await Task.Delay(CoverUpdateDelayMilliseconds);
+        coverUpdateScheduled = false;
+
+        if (disposed)
+            return;
+
+        ++coverVersion;
+        OnChanged?.Invoke();
+    }
+
+    private void OnCollectionChanged(long id)
     {
         IncreaseVersion(MediaItemType.Collection, id);
     }

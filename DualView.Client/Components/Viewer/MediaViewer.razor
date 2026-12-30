@@ -122,6 +122,9 @@
     private bool IsDeleted => status?.IsDeleted == true;
     private string? TagsText => shown?.Type == MediaItemType.ScannedMedia ? shown.TagsText : mediaTags;
 
+    private string PositionText =>
+        position is { } browsePosition ? $" ({browsePosition.Index + 1} / {browsePosition.Count})" : string.Empty;
+
     private string ImageInfo
     {
         get
@@ -129,12 +132,10 @@
             if (IsDeleted)
                 return "DELETED";
 
-            var positionText = position is { } p ? $" ({p.Index + 1} / {p.Count})" : string.Empty;
-
             if (size is { } imageSize)
-                return $"{imageSize.Width}x{imageSize.Height}{positionText}";
+                return $"{imageSize.Width}x{imageSize.Height}{PositionText}";
 
-            return (loadFinished ? "No image loaded" : "Loading...") + positionText;
+            return (loadFinished ? "No image loaded" : "Loading...") + PositionText;
         }
     }
 
@@ -242,11 +243,18 @@
         if (shown == null)
             return;
 
+        // The files of scans and local files can't change
+        if (shown.Type != MediaItemType.Media)
+        {
+            await TryAsync("Failed to refresh", RefreshAsync);
+            return;
+        }
+
         // The file may have changed without any notification, for example if it was fixed manually on the server
         ++refreshes;
         await ShowAsync(shown);
 
-        if (contentUrl != null && shown.Type == MediaItemType.Media)
+        if (contentUrl != null)
             contentUrl += (contentUrl.Contains('?') ? "&" : "?") + $"refresh={refreshes}";
     }
 
@@ -303,10 +311,7 @@
     private async Task ReportTitleAsync()
     {
         if (shown != null)
-        {
-            var positionText = position is { } p ? $" ({p.Index + 1} / {p.Count})" : string.Empty;
-            await OnTitleChanged.InvokeAsync(shown.Name + positionText);
-        }
+            await OnTitleChanged.InvokeAsync(shown.Name + PositionText);
     }
 
     private void OnLoaded((int Width, int Height)? newSize)

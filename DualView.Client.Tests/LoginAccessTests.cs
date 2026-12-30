@@ -140,6 +140,36 @@ public class LoginAccessTests : LoginTestBase
     }
 
     [Test]
+    public async Task AttemptsBehindProxyAreLimitedByClient()
+    {
+        for (var i = 0; i < 10; ++i)
+            Assert.That(await TryLoginAsync("198.51.100.1"), Is.EqualTo(HttpStatusCode.Unauthorized));
+
+        // Clients can add their own addresses before the one added by the proxy
+        Assert.That(await TryLoginAsync("198.51.100.1"), Is.EqualTo(HttpStatusCode.TooManyRequests));
+        Assert.That(await TryLoginAsync("192.0.2.77, 198.51.100.1"), Is.EqualTo(HttpStatusCode.TooManyRequests));
+
+        Assert.That(await TryLoginAsync("198.51.100.2"), Is.EqualTo(HttpStatusCode.Unauthorized));
+
+        // There is also a limit for everyone together
+        var limited = false;
+        for (var i = 0; i < 100 && !limited; ++i)
+            limited = await TryLoginAsync($"203.0.113.{i}") == HttpStatusCode.TooManyRequests;
+
+        Assert.That(limited);
+        return;
+
+        async Task<HttpStatusCode> TryLoginAsync(string forwardedFor)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/Auth/login");
+            request.Headers.Add("X-Forwarded-For", forwardedFor);
+            request.Content = JsonContent.Create(new WebLoginRequest { Password = "wrong" });
+            using var response = await Server.HttpClient.SendAsync(request);
+            return response.StatusCode;
+        }
+    }
+
+    [Test]
     public async Task LoginCanAlwaysBeRequired()
     {
         Server.WriteConfiguration("AlwaysRequireLogin: true");

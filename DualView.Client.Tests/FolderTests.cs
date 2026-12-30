@@ -111,6 +111,31 @@ public class FolderTests : WebTestBase
     }
 
     [Test]
+    public async Task FolderCanBeMovedToAnotherFolder()
+    {
+        var first = TestData.UniqueName("Old parent");
+        var second = TestData.UniqueName("New parent");
+        var moved = await Data.CreateFolderAsync(TestData.UniqueName("Moved folder"),
+            await Data.CreateFolderAsync(first));
+        await Data.CreateFolderAsync(second);
+
+        await OpenAsync($"/?path=/{first}");
+        await Items.First.ClickAsync(new() { Button = MouseButton.Right });
+        await ChooseAsync("Manage Folders");
+        await Dialog.GetByLabel("Search folders").FillAsync(second);
+        await Expect(Dialog.Locator(".media-item")).ToHaveTextAsync([second]);
+        await Dialog.Locator(".media-item").First.ClickAsync();
+        await Expect(Dialog.GetByLabel("Folder path")).ToHaveValueAsync($"/{second}");
+        await Dialog.GetByLabel("Keep In Folder").UncheckAsync();
+        await Dialog.GetByText("Apply").ClickAsync();
+        await Expect(Dialog).ToHaveCountAsync(0);
+
+        // Not also in the root folder
+        var paths = await Server.Database.GetFolderParentFolderPaths(moved);
+        Assert.That(paths.Select(p => p.Path), Is.EqualTo([$"/{second}"]));
+    }
+
+    [Test]
     public async Task FolderPickerPathCanBeEntered()
     {
         AllowBrowserErrors = true;

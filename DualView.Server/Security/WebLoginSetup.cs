@@ -19,6 +19,7 @@ public static class WebLoginSetup
     private const string CookieName = "DualViewLogin";
     private const string KeysFolder = "login-keys";
     private const int LoginAttemptsPerMinute = 10;
+    private const int TotalLoginAttemptsPerMinute = 100;
     private static readonly TimeSpan LoginLifetime = TimeSpan.FromDays(180);
 
     private static readonly string[] APIPrefixes = ["/api", "/hubs"];
@@ -40,6 +41,7 @@ public static class WebLoginSetup
             options.Cookie.HttpOnly = true;
             options.Cookie.SameSite = SameSiteMode.Strict;
             options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+            options.CookieManager = new ProxyAwareCookieManager();
             options.ExpireTimeSpan = LoginLifetime;
             options.SlidingExpiration = true;
 
@@ -48,18 +50,6 @@ public static class WebLoginSetup
                 var webLogin = context.HttpContext.RequestServices.GetRequiredService<IWebLoginService>();
                 if (!await webLogin.IsLoginValidAsync(context.Principal))
                     context.RejectPrincipal();
-            };
-
-            options.Events.OnSigningIn = context =>
-            {
-                // The connection to a reverse proxy doesn't use HTTPS even when the browser does
-                if (context.Request.Headers["X-Forwarded-Proto"].ToString()
-                    .StartsWith("https", StringComparison.OrdinalIgnoreCase))
-                {
-                    context.CookieOptions.Secure = true;
-                }
-
-                return Task.CompletedTask;
             };
 
             // The login is a part of the Blazor app so there is no page to redirect to
@@ -77,15 +67,16 @@ public static class WebLoginSetup
             .SetDefaultPolicy(policy)
             .SetFallbackPolicy(policy);
 
+        // The address of the browser is not reliable if a proxy is configured incorrectly, so there is also a limit for
+        // everyone together
+        var totalLimiter = CreateLoginLimiter(TotalLoginAttemptsPerMinute);
+
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            options.AddPolicy(LoginRateLimit, context => RateLimitPartition.GetFixedWindowLimiter(
-                GetRateLimitAddress(context.Connection.RemoteIpAddress), _ => new FixedWindowRateLimiterOptions
-                {
-                    PermitLimit = LoginAttemptsPerMinute,
-                    Window = TimeSpan.FromMinutes(1),
-                }));
+            options.AddPolicy(LoginRateLimit, context => RateLimitPartition.Get(
+                GetRateLimitAddress(GetClientAddress(context)),
+                _ => RateLimiter.CreateChained(CreateLoginLimiter(LoginAttemptsPerMinute), totalLimiter)));
         });
     }
 
@@ -109,9 +100,34 @@ public static class WebLoginSetup
     private static Task RejectAsync(HttpContext context, int statusCode)
     {
         context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(WebLoginSetup))
-            .LogWarning("Unauthorized request from {IpAddress}", context.Connection.RemoteIpAddress);
+            .LogWarning("Unauthorized request from {IpAddress}", GetClientAddress(context));
         context.Response.StatusCode = statusCode;
         return Task.CompletedTask;
+    }
+
+    private static FixedWindowRateLimiter CreateLoginLimiter(int attemptsPerMinute)
+    {
+        return new FixedWindowRateLimiter(new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = attemptsPerMinute,
+            Window = TimeSpan.FromMinutes(1),
+        });
+    }
+
+    /// <summary>
+    ///   Gets the address of the browser when there is a reverse proxy on this computer. Only for limits and logging, as
+    ///   the address may be made up by the client. Must not be used for giving access.
+    /// </summary>
+    private static IPAddress? GetClientAddress(HttpContext context)
+    {
+        var address = context.Connection.RemoteIpAddress;
+
+        if (address == null || !IPAddress.IsLoopback(address))
+            return address;
+
+        // The proxy adds the address that it sees as the last one
+        var forwarded = context.Request.Headers["X-Forwarded-For"].LastOrDefault()?.Split(',')[^1].Trim();
+        return IPEndPoint.TryParse(forwarded ?? string.Empty, out var client) ? client.Address : address;
     }
 
     private static string GetRateLimitAddress(IPAddress? address)

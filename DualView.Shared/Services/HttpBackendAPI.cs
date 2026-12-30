@@ -62,6 +62,16 @@ public class HttpBackendAPI : IBackendAPI
                throw new Exception("Failed to deserialize response");
     }
 
+    public async Task<MediaPreview> PreviewMediaChanges(MediaFileDTO changedMedia,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await HttpClient.PostAsJsonAsync($"api/v1/media/{changedMedia.Id}/previewChanges",
+            changedMedia, cancellationToken);
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
+        return new MediaPreview(await response.Content.ReadAsByteArrayAsync(cancellationToken),
+            response.Content.Headers.ContentType?.MediaType);
+    }
+
     public async Task<OperationStatusUpdate> GetOperationStatus(long operationId)
     {
         return await HttpClient.GetFromJsonAsync<OperationStatusUpdate>($"api/v1/operation/{operationId}") ??

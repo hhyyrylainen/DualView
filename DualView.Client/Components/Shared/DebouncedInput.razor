@@ -32,6 +32,13 @@ else
     public int DelayMilliseconds { get; set; } = 400;
 
     /// <summary>
+    ///   Reports the last change also when this is removed immediately after typing. Turn off for example for searches,
+    ///   which are meaningless on the next page.
+    /// </summary>
+    [Parameter]
+    public bool ReportWhenRemoved { get; set; } = true;
+
+    /// <summary>
     ///   More than one makes this a multiline text field
     /// </summary>
     [Parameter]
@@ -65,8 +72,7 @@ else
     {
         CancelDelay();
 
-        // The last change shouldn't be lost if the page is left immediately after typing
-        if (hasUnreportedText)
+        if (hasUnreportedText && ReportWhenRemoved)
         {
             hasUnreportedText = false;
             _ = ValueChanged.InvokeAsync(text);

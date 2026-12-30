@@ -16,7 +16,7 @@
 
     <div class="search-bar">
         <DebouncedInput @key="@((CurrentPath, CollectionId))" Value="@SearchText" ValueChanged="Search"
-                        DelayMilliseconds="333" CssClass="form-control-sm" type="search" placeholder="Search..."
+                        ReportWhenRemoved="false" DelayMilliseconds="333" CssClass="form-control-sm" type="search" placeholder="Search..."
                         aria-label="Search"/>
         <label class="search-recursive">
             <input type="checkbox" class="form-check-input" checked="@Recursive" @onchange="ToggleRecursive"/>

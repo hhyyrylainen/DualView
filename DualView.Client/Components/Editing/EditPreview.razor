@@ -1,8 +1,6 @@
 @* Shows how an image would look like with a crop. Can also be used for selecting the crop from the image. *@
 @inherits LiveComponentBase
 @implements IAsyncDisposable
-@using System.Net.Http.Json
-@inject HttpClient Http
 @inject ScriptLoader Scripts
 
 <div class="edit-preview">
@@ -149,12 +147,8 @@
 
             lastRequestTime = DateTime.UtcNow;
 
-            using var response = await Http.PostAsJsonAsync<MediaFileDTO>($"api/v1/Media/{Media.Id}/previewChanges",
-                Media.WithCrop(crop), cancellation);
-            await HttpResponseUtils.EnsureSuccessStatusCodeWithDescriptionAsync(response);
-            var content = await response.Content.ReadAsByteArrayAsync(cancellation);
-
-            await ShowAsync(content, response.Content.Headers.ContentType?.MediaType, crop, cancellation);
+            var result = await BackendAPI.PreviewMediaChanges(Media.WithCrop(crop), cancellation);
+            await ShowAsync(result.Content, result.ContentType, crop, cancellation);
         }
         catch (Exception) when (cancellation.IsCancellationRequested)
         {

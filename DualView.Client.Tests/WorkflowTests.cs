@@ -123,6 +123,42 @@ public class WorkflowTests : WebTestBase
     }
 
     [Test]
+    public async Task CollectionCoverIsUpdated()
+    {
+        var folder = TestData.UniqueName("Covers");
+        var folderId = await Data.CreateFolderAsync(folder);
+        var name = TestData.UniqueName("Cover");
+        var collection = await Data.CreateCollectionFromFilesAsync(name,
+            [("wide.png", Data.CreateUniqueImage(200, 100)), ("tall.png", Data.CreateUniqueImage(50, 200))]);
+        await server.Database.AddCollectionToFolder(collection.Id, folderId);
+
+        await OpenAsync($"/?path=/{folder}");
+        await WaitForConnectionAsync();
+        await WaitForCoverAsync(2);
+
+        // Reordered
+        await server.Database.ReorderCollection(collection.Id, [collection.MediaIds[1], collection.MediaIds[0]]);
+        await WaitForCoverAsync(0.25);
+
+        // Cropped
+        var cover = await server.Database.GetConfiguredMediaAsync(collection.MediaIds[1], false);
+        cover!.MediaFile.CropBottom = 150;
+        await server.Database.SaveConfiguredMediaAsync(cover);
+        await WaitForCoverAsync(1);
+        return;
+
+        Task WaitForCoverAsync(double aspectRatio)
+        {
+            return Page.WaitForFunctionAsync("""
+                ratio => {
+                    const image = document.querySelector("img.thumbnail");
+                    return image?.complete && Math.abs(image.naturalWidth / image.naturalHeight - ratio) < 0.1 * ratio;
+                }
+                """, aspectRatio);
+        }
+    }
+
+    [Test]
     public async Task CreatedMissingTagDisappears()
     {
         var name = TestData.UniqueName("missing").ToLowerInvariant();

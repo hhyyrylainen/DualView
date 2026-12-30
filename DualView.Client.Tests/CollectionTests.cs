@@ -249,6 +249,31 @@ public class CollectionTests : WebTestBase
     }
 
     [Test]
+    public async Task SearchResultsCannotBeReordered()
+    {
+        var collection = await CreateAsync(3);
+        await OpenCollectionAsync(collection, "?search=png");
+        await Expect(Items).ToHaveCountAsync(3);
+        await DragAsync(Item(1), Item(3), 0.8f);
+        await Expect(SaveButton).ToHaveCountAsync(0);
+        await Expect(Page.Locator(".media-name").First).ToHaveTextAsync($"{collection.Name} 1.png");
+    }
+
+    [Test]
+    public async Task UnfinishedSearchDoesNotAffectNextPage()
+    {
+        var collection = await CreateAsync(1);
+        await OpenAsync("/about");
+        await Page.EvaluateAsync("address => Blazor.navigateTo(address)", $"/collection/{collection.Id}");
+        await Expect(Items).ToHaveCountAsync(1);
+        await Search.PressSequentiallyAsync("cat");
+        await Page.GoBackAsync();
+        await Expect(Page).ToHaveURLAsync(new Regex("/about$"));
+        await Page.WaitForTimeoutAsync(600);
+        await Expect(Page).ToHaveURLAsync(new Regex("/about$"));
+    }
+
+    [Test]
     public async Task OnlyTheCurrentPageIsReordered()
     {
         var collection = await CreateAsync(102);

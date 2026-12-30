@@ -172,8 +172,7 @@ public class MediaEditorTests : WebTestBase
         await ClickAtAsync(1500, 1000, width, height);
         await Expect(Page.GetByText("Click the opposite corner")).ToBeVisibleAsync();
         await AssertLineWidthAsync();
-        await MoveToAsync(1800, 1200, width, height);
-        await Expect(Page.Locator(".box-line")).ToHaveAttributeAsync("width", new Regex("^(29|30)[0-9]$"));
+        await MoveUntilAsync(1800, 1200, "width", new Regex("^(29|30)[0-9]$"), width, height);
         await AssertLineWidthAsync();
 
         // The point under the mouse stays the same
@@ -601,15 +600,23 @@ public class MediaEditorTests : WebTestBase
             """);
     }
 
-    private async Task AssertBoxFollowsAsync(int mouseX, int mouseY, int x, int y, int width, int height)
+    /// <summary>
+    ///   Moves the mouse until the selection box follows it, which starts slightly after the box is visible
+    /// </summary>
+    private async Task MoveUntilAsync(int x, int y, string attribute, Regex value, int width = ImageWidth,
+        int height = ImageHeight)
     {
-        // The box starts following the mouse slightly after it is visible
         await Expect(async () =>
         {
-            await MoveToAsync(mouseX - 1, mouseY);
-            await MoveToAsync(mouseX, mouseY);
-            await Expect(Page.Locator(".box-line")).ToHaveAttributeAsync("x", x.ToString(), new() { Timeout = 200 });
+            await MoveToAsync(x - 1, y, width, height);
+            await MoveToAsync(x, y, width, height);
+            await Expect(Page.Locator(".box-line")).ToHaveAttributeAsync(attribute, value, new() { Timeout = 200 });
         }).ToPassAsync(new() { Timeout = 5000 });
+    }
+
+    private async Task AssertBoxFollowsAsync(int mouseX, int mouseY, int x, int y, int width, int height)
+    {
+        await MoveUntilAsync(mouseX, mouseY, "x", new Regex($"^{x}$"));
 
         foreach (var (name, value) in new[] { ("x", x), ("y", y), ("width", width), ("height", height) })
             await Expect(Page.Locator(".box-line")).ToHaveAttributeAsync(name, value.ToString());

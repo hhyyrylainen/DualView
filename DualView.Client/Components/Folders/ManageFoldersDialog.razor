@@ -90,7 +90,10 @@ else
 
         var success = await TryAsync("Failed to apply folder changes", async () =>
         {
-            foreach (var folder in existing!.Where(f => !f.Keep).ToList())
+            // Added first, as the server puts items without any folders to the root folder
+            var addedFolder = await AddToChosenFolder();
+
+            foreach (var folder in existing!.Where(f => !f.Keep && f.Id != addedFolder).ToList())
             {
                 if (IsCollection)
                 {
@@ -104,17 +107,6 @@ else
                 // Trying again after an error shouldn't do this again
                 existing!.Remove(folder);
             }
-
-            if (addToRoot)
-            {
-                await AddToFolder(MediaFolderInfo.RootFolderId);
-            }
-            else if (newFolder != RootPath)
-            {
-                var folder = await Requests.GetOrNullAsync(() => Database.GetMediaFolderFromPathAsync(newFolder)) ??
-                    throw new InvalidOperationException("The selected folder could not be found.");
-                await AddToFolder(folder.Id);
-            }
         });
 
         applying = false;
@@ -124,11 +116,36 @@ else
             Dialog.Close(true);
     }
 
-    private Task AddToFolder(long folderId)
+    /// <returns>ID of the folder or null if there is nothing to add to</returns>
+    private async Task<long?> AddToChosenFolder()
     {
-        return IsCollection
-            ? Database.AddCollectionToFolder(Item.Id, folderId)
-            : Database.AddFolderToFolder(Item.Id, folderId);
+        long folderId;
+
+        if (addToRoot)
+        {
+            folderId = MediaFolderInfo.RootFolderId;
+        }
+        else if (newFolder != RootPath)
+        {
+            var folder = await Requests.GetOrNullAsync(() => Database.GetMediaFolderFromPathAsync(newFolder)) ??
+                throw new InvalidOperationException("The selected folder could not be found.");
+            folderId = folder.Id;
+        }
+        else
+        {
+            return null;
+        }
+
+        if (IsCollection)
+        {
+            await Database.AddCollectionToFolder(Item.Id, folderId);
+        }
+        else
+        {
+            await Database.AddFolderToFolder(Item.Id, folderId);
+        }
+
+        return folderId;
     }
 
     private sealed class ExistingFolder(long id, string path)

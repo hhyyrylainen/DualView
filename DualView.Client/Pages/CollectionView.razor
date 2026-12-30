@@ -98,7 +98,7 @@
         </label>
         <div class="search">
             <DebouncedInput @key="(CollectionId, searchResets)" Value="@SearchText" ValueChanged="Search"
-                            DelayMilliseconds="333"
+                            ReportWhenRemoved="false" DelayMilliseconds="333"
                             CssClass="form-control-sm" type="search" placeholder="Search item names..."
                             aria-label="Search item names" disabled="@similarityMode"/>
         </div>
@@ -109,7 +109,7 @@
         {
             <MediaGrid Items="items" Selection="selection" Label="Images" OnOpen="ShowInViewer"
                        GetItemUrl="i => ViewerService.GetPageUrl(i.Id, CollectionId)" GetViewUrl="_ => null"
-                       DragGroup="@(similarityMode ? null : "collection")" OnDrop="MoveItems"/>
+                       DragGroup="@(CanReorder ? "collection" : null)" OnDrop="MoveItems"/>
         }
 
         @if (items is not { Count: > 0 })
@@ -243,6 +243,11 @@
     private SortDirection SortDirection => Reversed ? SortDirection.Descending : SortDirection.Ascending;
 
     private string CollectionName => collection?.Name ?? "Collection";
+    /// <summary>
+    ///   Moving items in search results would also move the images that aren't shown
+    /// </summary>
+    private bool CanReorder => !similarityMode && string.IsNullOrEmpty(SearchText);
+
     private bool CanDeleteCollection => CollectionId != UncategorizedCollectionId;
     private bool IsPairedImageMode => collection?.ImageGroupSize == 2;
 
@@ -523,7 +528,7 @@
     private void MoveItems(GridDrop drop)
     {
         // While another page is loading, the items of the previous one are still visible
-        if (items == null || similarityMode || shownLocation != loadedLocation)
+        if (items == null || !CanReorder || shownLocation != loadedLocation)
             return;
 
         var newItems = ListOrderUtils.MoveItems(items, drop.Items.Contains, drop.Index);

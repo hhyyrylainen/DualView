@@ -21,6 +21,12 @@ public interface IBackendAPI
     /// </summary>
     public Task<MediaFileDTO> RedetectMediaType(long mediaId);
 
+    /// <summary>
+    ///   Gets an image as it would look like with changes that have not been saved
+    /// </summary>
+    public Task<MediaPreview> PreviewMediaChanges(MediaFileDTO changedMedia,
+        CancellationToken cancellationToken = default);
+
     // Operation operations
     public Task<OperationStatusUpdate> GetOperationStatus(long operationId);
     public Task<bool> PauseOperation(long operationId);
