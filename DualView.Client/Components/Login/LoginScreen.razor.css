@@ -1,0 +1,5 @@
+.login {
+    width: min(22rem, 100%);
+    margin: 0 auto;
+    padding: 15dvh 1rem 1rem;
+}

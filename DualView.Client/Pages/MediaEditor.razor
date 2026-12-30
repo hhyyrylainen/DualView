@@ -1,0 +1,10 @@
+@page "/edit/{MediaId:long}"
+@using DualView.Client.Components.Editing
+
+@* The key makes sure that nothing is left from the previous media when the address changes *@
+<CropEditor @key="MediaId" MediaId="MediaId"/>
+
+@code {
+    [Parameter]
+    public long MediaId { get; set; }
+}

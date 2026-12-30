@@ -1,0 +1,75 @@
+@* A list of actions that opens on top of everything else. Use MenuButton for a button that opens a menu. For a context
+   menu call ShowAt with the position from the contextmenu event. *@
+@implements IAsyncDisposable
+@inject ScriptLoader Scripts
+
+<div class="menu dropdown-menu" popover="auto" role="menu" @ref="element" @onclick="HideAsync">
+    @if (opened)
+    {
+        @ChildContent
+    }
+</div>
+
+@code {
+    private ElementReference element;
+    private ScriptModule? module;
+
+    /// <summary>
+    ///   The contents are only created once needed, as there may be a lot of menus on a page
+    /// </summary>
+    private bool opened;
+
+    private Func<ScriptModule, Task>? pendingShow;
+
+    [Parameter]
+    [EditorRequired]
+    public required RenderFragment ChildContent { get; set; }
+
+    /// <summary>
+    ///   Shows the menu at a point in the browser window. Mouse buttons need to be released before this.
+    /// </summary>
+    public void ShowAt(double x, double y)
+    {
+        Show(script => script.InvokeVoidAsync("showAt", element, x, y));
+    }
+
+    /// <summary>
+    ///   Shows the menu below an element
+    /// </summary>
+    public void ShowBelow(ElementReference anchor)
+    {
+        Show(script => script.InvokeVoidAsync("showBelow", element, anchor));
+    }
+
+    public async Task HideAsync()
+    {
+        if (module != null)
+            await module.InvokeVoidAsync("hide", element);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (module != null)
+            await module.DisposeAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (pendingShow == null)
+            return;
+
+        // The size of the menu is only known after its contents exist
+        var show = pendingShow;
+        pendingShow = null;
+
+        module ??= Scripts.Get("./Components/Shared/Menu.razor.js");
+        await show(module);
+    }
+
+    private void Show(Func<ScriptModule, Task> show)
+    {
+        opened = true;
+        pendingShow = show;
+        StateHasChanged();
+    }
+}

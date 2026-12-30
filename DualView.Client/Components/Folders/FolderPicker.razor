@@ -1,0 +1,244 @@
+@* Selects a media folder, the selected one is the folder that is currently open *@
+@inherits LiveComponentBase
+@inject ClipboardService Clipboard
+
+<div class="folder-picker">
+    <div class="picker-bar">
+        <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@(currentPath == RootPath)"
+                @onclick="NavigateUp">
+            UP
+        </button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" title="Copy path"
+                @onclick="() => Clipboard.CopyAsync(currentPath)">
+            Copy
+        </button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" title="Paste path" @onclick="PastePath">
+            Paste
+        </button>
+        <DebouncedInput Value="@search" ValueChanged="Search" DelayMilliseconds="333"
+                        CssClass="form-control-sm picker-search" type="search" placeholder="Search folders..."
+                        aria-label="Search folders"/>
+        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="CreateFolder">New Folder</button>
+    </div>
+
+    @* Not a form as this may be inside of one *@
+    <div class="picker-bar">
+        <input class="form-control form-control-sm" autocomplete="off" aria-label="Folder path" value="@enteredPath"
+               @oninput="e => enteredPath = e.Value as string ?? string.Empty" @onkeydown="OnPathKeyDown"/>
+        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="GoToEnteredPath">Go</button>
+    </div>
+
+    <div class="picker-folders">
+        <MediaGrid Items="shownFolders" OnOpen="OpenFolder" ItemWidth="80" ItemHeight="100" Label="Folders"/>
+        @if (shownFolders.Count == 0 && loaded)
+        {
+            <p class="picker-message text-secondary">No folders here</p>
+        }
+    </div>
+</div>
+
+@code {
+    private const string RootPath = "/";
+
+    private List<MediaItem> folders = [];
+    private List<MediaItem> shownFolders = [];
+    private string currentPath = RootPath;
+    private string enteredPath = RootPath;
+    private string? search;
+    private string? lastPathParameter;
+    private long currentFolderId = MediaFolderInfo.RootFolderId;
+    private int navigationVersion;
+    private bool loaded;
+    private bool navigating;
+    private bool refreshAfterNavigation;
+
+    /// <summary>
+    ///   The selected path. When changed from outside, moves to the new path.
+    /// </summary>
+    [Parameter]
+    public string? Path { get; set; }
+
+    [Parameter]
+    public EventCallback<string> PathChanged { get; set; }
+
+    protected override void Subscribe()
+    {
+        SignalR.OnMediaFoldersUpdated += OnMediaFoldersUpdated;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnMediaFoldersUpdated -= OnMediaFoldersUpdated;
+    }
+
+    protected override Task RefreshAsync()
+    {
+        // Updates from the server must not cancel moving to another folder
+        if (navigating)
+        {
+            refreshAfterNavigation = true;
+            return Task.CompletedTask;
+        }
+
+        return LoadFolders(++navigationVersion, currentFolderId);
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loaded && Path == lastPathParameter)
+            return;
+
+        lastPathParameter = Path;
+        loaded = true;
+
+        if (folders.Count == 0 || NormalizePath(Path) != currentPath)
+            await GoToPath(Path, false);
+    }
+
+    private static string NormalizePath(string? path)
+    {
+        return "/" + (path ?? string.Empty).Trim().Trim('/');
+    }
+
+    private async Task GoToPath(string? newPath, bool report = true)
+    {
+        var path = NormalizePath(newPath);
+        var version = ++navigationVersion;
+        navigating = true;
+
+        await TryAsync("Failed to load folders", async () =>
+        {
+            var id = MediaFolderInfo.RootFolderId;
+
+            if (path != RootPath)
+            {
+                var folder = await Requests.GetOrNullAsync(() => Database.GetMediaFolderFromPathAsync(path));
+
+                if (version != navigationVersion)
+                    return;
+
+                if (folder == null)
+                {
+                    Dialogs.ShowNotice("The entered folder path does not exist");
+
+                    // Something needs to be shown if this was the first location
+                    if (folders.Count == 0)
+                        await LoadFolders(version, currentFolderId);
+
+                    return;
+                }
+
+                id = folder.Id;
+            }
+
+            await LoadFolders(version, id);
+
+            if (version != navigationVersion)
+                return;
+
+            currentFolderId = id;
+            currentPath = path;
+            enteredPath = path;
+
+            if (report && lastPathParameter != path)
+            {
+                lastPathParameter = path;
+                await PathChanged.InvokeAsync(path);
+            }
+        });
+
+        // A newer navigation takes care of these
+        if (version != navigationVersion)
+            return;
+
+        navigating = false;
+
+        if (refreshAfterNavigation)
+        {
+            refreshAfterNavigation = false;
+            await TryAsync("Failed to load folders", RefreshAsync);
+        }
+    }
+
+    private async Task LoadFolders(int version, long id)
+    {
+        var children = await Database.GetMediaFoldersAsync(id);
+
+        if (version != navigationVersion)
+            return;
+
+        folders = children.OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Select(MediaItem.From).ToList();
+        ApplySearch();
+    }
+
+    private void Search(string text)
+    {
+        search = text;
+        ApplySearch();
+    }
+
+    private void ApplySearch()
+    {
+        shownFolders = string.IsNullOrWhiteSpace(search)
+            ? folders
+            : folders.Where(f => f.Name.Contains(search.Trim(), StringComparison.CurrentCultureIgnoreCase)).ToList();
+    }
+
+    private Task OpenFolder(MediaItem folder)
+    {
+        return GoToPath($"{currentPath}/{folder.Name}".Replace("//", "/"));
+    }
+
+    private Task NavigateUp()
+    {
+        return GoToPath(currentPath[..currentPath.LastIndexOf('/')]);
+    }
+
+    private Task GoToEnteredPath()
+    {
+        return GoToPath(enteredPath);
+    }
+
+    private async Task OnPathKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+            await GoToEnteredPath();
+    }
+
+    private async Task PastePath()
+    {
+        var text = await Clipboard.ReadAsync();
+
+        if (!string.IsNullOrWhiteSpace(text))
+            await GoToPath(text);
+    }
+
+    private async Task CreateFolder()
+    {
+        var parent = currentFolderId;
+
+        await Dialogs.ShowTextInput("New Media Folder", "Enter a name for the new folder:", null, async name =>
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return "Folder name cannot be empty";
+
+            try
+            {
+                await Database.CreateMediaFolder(name.Trim(), parent);
+                return null;
+            }
+            catch (Exception e)
+            {
+                return $"Failed to create folder: {e.Message}";
+            }
+        });
+
+        await TryAsync("Failed to load folders", RefreshAsync);
+    }
+
+    private void OnMediaFoldersUpdated()
+    {
+        RunInBackground("Failed to load folders", RefreshAsync);
+    }
+}

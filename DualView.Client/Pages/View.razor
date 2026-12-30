@@ -1,0 +1,77 @@
+@page "/view/{MediaId:long}"
+@inherits LiveComponentBase
+
+<PageTitle>DualView - @(title ?? "Viewer")</PageTitle>
+
+@if (item != null)
+{
+    <MediaViewer Item="item" Browse="browse" OnItemChanged="OnItemChanged" OnTitleChanged="t => title = t"/>
+}
+else if (notFound)
+{
+    <div class="container py-4">
+        <h1 class="h3">Media not found</h1>
+        <p>The media doesn't exist, or it has been permanently deleted.</p>
+    </div>
+}
+else if (!loadFailed)
+{
+    <LoadingSpinner/>
+}
+
+@code {
+    private MediaItem? item;
+    private IMediaBrowse? browse;
+    private long? browsedCollection;
+    private string? title;
+    private bool notFound;
+    private bool loadFailed;
+    private int loadVersion;
+
+    [Parameter]
+    public long MediaId { get; set; }
+
+    [SupplyParameterFromQuery(Name = "collection")]
+    public long? CollectionId { get; set; }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (browsedCollection != CollectionId)
+        {
+            browsedCollection = CollectionId;
+            browse = CollectionId is { } collection ? new CollectionBrowse(collection, Database) : null;
+        }
+
+        if (item?.Id != MediaId)
+            await Load();
+    }
+
+    protected override async Task RefreshAsync()
+    {
+        if (item == null)
+            await Load();
+    }
+
+    private async Task Load()
+    {
+        var version = ++loadVersion;
+        item = null;
+        notFound = false;
+        loadFailed = !await TryAsync("Failed to load media", async () =>
+        {
+            var media = await Requests.GetOrNullAsync(() => Database.GetConfiguredMediaAsync(MediaId, false));
+
+            if (version != loadVersion)
+                return;
+
+            item = media == null ? null : MediaItem.From(media.MediaFile);
+            notFound = media == null;
+        });
+    }
+
+    private void OnItemChanged(MediaItem newItem)
+    {
+        item = newItem;
+        Navigation.NavigateTo(ViewerService.GetPageUrl(newItem.Id, CollectionId), replace: true);
+    }
+}

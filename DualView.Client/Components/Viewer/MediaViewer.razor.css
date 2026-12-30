@@ -1,0 +1,37 @@
+.viewer {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    outline: none;
+}
+
+.viewer-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem 0.5rem;
+    padding: 0.3rem 0.6rem;
+    background-color: var(--bs-tertiary-bg);
+}
+
+.viewer-tags {
+    flex: 1 1 8rem;
+    max-height: 2.6rem;
+    line-height: 1.3rem;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    text-align: center;
+    font-size: 0.9rem;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.viewer-info, .viewer-selected, .viewer-browse {
+    white-space: nowrap;
+}
+
+.viewer-content {
+    flex: 1;
+    min-height: 0;
+}

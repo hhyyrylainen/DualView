@@ -4,11 +4,13 @@ using DualView.Shared.Requests;
 using Backend.Models;
 using Backend.Services;
 using Backend.Utilities;
+using DualView.Server.Utilities;
 using Microsoft.AspNetCore.Mvc;
 
 namespace DualView.Server.Controllers;
 
 [ApiController]
+[ReportInvalidRequests]
 [Route("api/v1/[controller]")]
 public class TagModifierController : Controller
 {

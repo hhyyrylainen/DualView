@@ -1,9 +1,18 @@
 @inherits LayoutComponentBase
+@using DualView.Client.Components.Dialogs
+@inject ViewerService Viewer
 
-@Body
-
-<div id="blazor-error-ui" data-nosnippet>
-    An unhandled error has occurred.
-    <a href="." class="reload">Reload</a>
-    <span class="dismiss">🗙</span>
+<div class="app">
+    <AppHeader/>
+    <main class="app-page">
+        @Body
+    </main>
+    <DialogHost/>
 </div>
+
+@code {
+    protected override void OnInitialized()
+    {
+        Viewer.CleanAddress();
+    }
+}

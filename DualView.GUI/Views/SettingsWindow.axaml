@@ -144,7 +144,7 @@
 
                         <CheckBox Grid.Column="1" Grid.Row="14" Grid.ColumnSpan="2"
                                   IsChecked="{Binding HoldPurge}"
-                                  ToolTip.Tip="Prevents maintenance jobs from permanently deleting deleted items until this is turned on.">
+                                  ToolTip.Tip="Prevents maintenance jobs from permanently deleting deleted items until this is turned off.">
                             Hold purge
                         </CheckBox>
 

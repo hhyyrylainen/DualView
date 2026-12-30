@@ -1,0 +1,167 @@
+@* Shows the progress of an operation that runs on the server *@
+@using System.Globalization
+@using DualView.Shared.Models
+@inherits LiveComponentBase
+
+@if (status == null)
+{
+    <p class="text-center fs-5">Waiting for status update...</p>
+}
+else
+{
+    <p class="text-center mb-1">@status.MainStatusText</p>
+    <p class="operation-message text-center text-secondary">@subMessage</p>
+    <progress class="operation-progress" max="1" value="@status.CompletionFraction.ToString(CultureInfo.InvariantCulture)"
+              aria-label="Progress"></progress>
+}
+
+@if (error != null)
+{
+    <p class="text-danger text-center text-break" role="alert">@error</p>
+}
+
+<div class="dialog-buttons mt-3">
+    @if (status is { Completed: true })
+    {
+        <button type="button" class="btn btn-primary" @onclick="() => Dialog.Close(status)">Close</button>
+    }
+    else
+    {
+        @if (status is { Paused: true })
+        {
+            <button type="button" class="btn btn-outline-secondary" @onclick="Resume">Resume</button>
+        }
+        else
+        {
+            <button type="button" class="btn btn-outline-secondary" @onclick="Pause">Pause</button>
+        }
+
+        <button type="button" class="btn btn-outline-danger" @onclick="CancelOperation">Cancel</button>
+        <button type="button" class="btn btn-outline-secondary" @onclick="() => Dialog.Close()"
+                title="Closes this progress display, but doesn't cancel the operation">
+            Hide
+        </button>
+    }
+</div>
+
+@code {
+    private OperationStatusUpdate? status;
+    private string? subMessage;
+    private string? error;
+
+    [CascadingParameter]
+    public required DialogReference Dialog { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public long OperationId { get; set; }
+
+    /// <summary>
+    ///   Close automatically when the operation finishes without an error
+    /// </summary>
+    [Parameter]
+    public bool CloseOnSuccess { get; set; }
+
+    /// <summary>
+    ///   Shows the progress of an operation
+    /// </summary>
+    /// <returns>
+    ///   The final status once the dialog is closed, or null if it was closed before the operation finished
+    /// </returns>
+    public static async Task<OperationStatusUpdate?> ShowAsync(IDialogService dialogs, string title, long operationId,
+        bool closeOnSuccess = false)
+    {
+        return await dialogs.Show<OperationDialog>(title, new Dictionary<string, object?>
+        {
+            [nameof(OperationId)] = operationId,
+            [nameof(CloseOnSuccess)] = closeOnSuccess,
+        }).Result as OperationStatusUpdate;
+    }
+
+    protected override void Subscribe()
+    {
+        SignalR.OnBackgroundOperationStatusUpdate += OnStatusUpdate;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnBackgroundOperationStatusUpdate -= OnStatusUpdate;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        // A quick operation may already have sent its last update
+        await TryAsync("Failed to get operation status", RefreshAsync);
+    }
+
+    protected override async Task RefreshAsync()
+    {
+        var update = await BackendAPI.GetOperationStatus(OperationId);
+
+        // Newer updates may have been received while waiting
+        if (status is { Completed: true })
+            return;
+
+        // The server doesn't know about this operation anymore, for example due to being restarted
+        if (update.OperationId != OperationId)
+            update.Completed = true;
+
+        Apply(update);
+    }
+
+    private void OnStatusUpdate(OperationStatusUpdate update)
+    {
+        if (update.OperationId != OperationId)
+            return;
+
+        _ = InvokeAsync(() =>
+        {
+            Apply(update);
+            StateHasChanged();
+        });
+    }
+
+    private void Apply(OperationStatusUpdate update)
+    {
+        status = update;
+        subMessage = update.Message;
+
+        if (update.Error)
+            error = update.Message;
+
+        if (update is { Completed: true, Error: false } && CloseOnSuccess)
+            Dialog.Close(update);
+    }
+
+    private Task Pause()
+    {
+        subMessage = "Requesting pause...";
+        return Request(() => BackendAPI.PauseOperation(OperationId), "Failed to pause the operation");
+    }
+
+    private Task Resume()
+    {
+        subMessage = "Requesting resume...";
+        return Request(() => BackendAPI.ResumeOperation(OperationId), "Failed to resume the operation");
+    }
+
+    private Task CancelOperation()
+    {
+        subMessage = "Requesting cancellation...";
+        return Request(() => BackendAPI.CancelOperation(OperationId), "Failed to cancel the operation");
+    }
+
+    private async Task Request(Func<Task<bool>> request, string errorMessage)
+    {
+        error = null;
+        try
+        {
+            if (!await request())
+                error = errorMessage;
+        }
+        catch (Exception)
+        {
+            error = errorMessage;
+        }
+    }
+}

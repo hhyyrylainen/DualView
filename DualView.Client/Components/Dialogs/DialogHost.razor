@@ -1,0 +1,25 @@
+@* Shows the dialogs opened through IDialogService. There is one of these in the main layout. *@
+@implements IDisposable
+@inject DialogService Dialogs
+
+@foreach (var dialog in Dialogs.OpenDialogs)
+{
+    <DialogFrame @key="dialog" Dialog="dialog"/>
+}
+
+@code {
+    public void Dispose()
+    {
+        Dialogs.OnChanged -= OnDialogsChanged;
+    }
+
+    protected override void OnInitialized()
+    {
+        Dialogs.OnChanged += OnDialogsChanged;
+    }
+
+    private void OnDialogsChanged()
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
+}

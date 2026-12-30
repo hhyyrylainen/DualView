@@ -1,0 +1,15 @@
+.importer {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+}
+
+.importer-tabs {
+    padding: 0.4rem 0.5rem 0;
+}
+
+.importer-tab {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+}

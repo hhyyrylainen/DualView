@@ -1,0 +1,19 @@
+@* A label and an input next to each other *@
+
+<div class="form-row">
+    <label for="@InputId">@Label</label>
+    @ChildContent
+</div>
+
+@code {
+    [Parameter]
+    [EditorRequired]
+    public required string Label { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required string InputId { get; set; }
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+}

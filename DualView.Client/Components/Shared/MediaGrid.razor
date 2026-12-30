@@ -1,93 +1,362 @@
+@* A grid of thumbnails, see the README for examples. Mouse and keyboard events are handled in the script for the whole
+   grid at once, as event handlers for thousands of items would be slow. *@
 @implements IAsyncDisposable
-@inject IJSRuntime JavaScript
-@inject ILogger<MediaGrid> Logger
+@inject ScriptLoader Scripts
+@inject MediaVersions Versions
+@inject MediaGridRegistry Registry
+@inject IDialogService Dialogs
+@inject NavigationManager Navigation
 
-<div class="media-grid" @ref="container">
+<div class="media-grid @(Selection != null ? "selectable" : null) @(Scrolls ? "scrolls" : null) @CssClass"
+     style="--item-width: @(ItemWidth)px; --item-height: @(ItemHeight)px" id="@id" @ref="container"
+     role="@(Selection != null ? "listbox" : "list")" aria-multiselectable="@(Selection != null ? "true" : null)"
+     aria-label="@Label" data-drag-group="@DragGroup" data-scroll-key="@ScrollKey">
     @foreach (var item in Items)
     {
-        <div class="media-item" @key="(item.IsFolder, item.IsCollection, item.Id)" title="@item.Name">
-            @if (GetItemUrl(item) is { } url)
-            {
-                <a class="media-link" href="@url">
-                    <span class="media-preview"><MediaThumbnail Item="item"/></span>
+        var selected = Selection?.IsSelected(item.Id) == true;
+
+        <div class="media-item @(selected ? "selected" : null)" @key="item.Key" data-key="@item.Key" title="@item.Name"
+             role="@(Selection != null ? "option" : "listitem")" tabindex="@(Selection != null ? "-1" : null)"
+             aria-selected="@(Selection != null ? selected ? "true" : "false" : null)">
+            <a class="media-link" href="@GetItemUrl?.Invoke(item)" tabindex="@(Selection != null ? "-1" : null)"
+               draggable="false">
+                <span class="media-preview">
+                    <MediaThumbnail Url="@Versions.GetThumbnailUrl(item)" IsVideo="@item.IsVideo"
+                                    TypeUnknown="@(item.Type == MediaItemType.Collection)"/>
+                </span>
+                @if (ShowNames)
+                {
                     <span class="media-name">@item.Name</span>
-                </a>
-            }
-            else
-            {
-                <span class="media-preview"><MediaThumbnail Item="item"/></span>
-                <span class="media-name">@item.Name</span>
-            }
+                }
+            </a>
+            @AfterItem?.Invoke(item)
         </div>
     }
 </div>
 
+<Menu @ref="menu">
+    @if (menuItem != null)
+    {
+        @if (MenuContent != null)
+        {
+            @MenuContent(menuItem)
+        }
+
+        @if ((GetViewUrl ?? GetItemUrl)?.Invoke(menuItem) is { } viewUrl)
+        {
+            <MenuItem Href="@viewUrl">View</MenuItem>
+        }
+        else if (OnOpen.HasDelegate)
+        {
+            <MenuItem OnClick="() => Open(menuItem)">View</MenuItem>
+        }
+
+        @if (menuItem.Type == MediaItemType.Media)
+        {
+            <MenuItem Href="@($"edit/{menuItem.Id}")">Edit</MenuItem>
+        }
+
+        @if (Selection != null)
+        {
+            <MenuItem OnClick="() => Selection.Toggle(menuItem.Id)">
+                @(Selection.IsSelected(menuItem.Id) ? "Unselect" : "Select")
+            </MenuItem>
+        }
+
+        @* Individual images aren't in folders, only collections are *@
+        @if (menuItem.Type is MediaItemType.Collection or MediaItemType.Folder)
+        {
+            <MenuItem OnClick="() => ManageFoldersDialog.Show(Dialogs, menuItem)">Manage Folders</MenuItem>
+        }
+    }
+</Menu>
+
 @code {
+    private readonly string id = $"grid-{Guid.NewGuid():N}";
+
     private ElementReference container;
-    private IJSObjectReference? module;
-    private IJSObjectReference? loader;
-    private IReadOnlyList<ConfiguredMediaInfo>? positionedItems;
+    private Menu menu = null!;
+    private ScriptModule? module;
+    private ScriptModule? controller;
+    private DotNetObjectReference<MediaGrid>? self;
+    private IReadOnlyList<MediaItem>? positionedItems;
+    private GridSelection? listenedSelection;
+    private MediaItem? menuItem;
+    private bool refreshScheduled;
     private bool disposed;
 
     [Parameter]
     [EditorRequired]
-    public required IReadOnlyList<ConfiguredMediaInfo> Items { get; set; }
+    public required IReadOnlyList<MediaItem> Items { get; set; }
 
     /// <summary>
-    ///   Gets the address an item opens, or null if the item can't be opened
+    ///   Gets the address an item opens, or null if the item doesn't have one. Clicking an item goes to the address, or
+    ///   double-clicking if the items can be selected.
     /// </summary>
     [Parameter]
-    [EditorRequired]
-    public required Func<ConfiguredMediaInfo, string?> GetItemUrl { get; set; }
+    public Func<MediaItem, string?>? GetItemUrl { get; set; }
+
+    /// <summary>
+    ///   When set, items are opened by calling this instead of going to the address. The address is still used for
+    ///   opening items in a new tab.
+    /// </summary>
+    [Parameter]
+    public EventCallback<MediaItem> OnOpen { get; set; }
+
+    /// <summary>
+    ///   Address of the "View" action in the context menu, when it is different from opening the item
+    /// </summary>
+    [Parameter]
+    public Func<MediaItem, string?>? GetViewUrl { get; set; }
+
+    /// <summary>
+    ///   When set the items can be selected. A selection only has IDs, so all items need to be of the same type.
+    /// </summary>
+    [Parameter]
+    public GridSelection? Selection { get; set; }
+
+    [Parameter]
+    public RangeSelectionMode RangeMode { get; set; }
+
+    /// <summary>
+    ///   Extra <see cref="MenuItem"/> components for the context menu
+    /// </summary>
+    [Parameter]
+    public RenderFragment<MediaItem>? MenuContent { get; set; }
+
+    /// <summary>
+    ///   Extra contents for an item. Is on top of the item, so needs to be positioned with CSS.
+    /// </summary>
+    [Parameter]
+    public RenderFragment<MediaItem>? AfterItem { get; set; }
+
+    /// <summary>
+    ///   When set, items can be dragged to change their order, and to other grids that have the same group
+    /// </summary>
+    [Parameter]
+    public string? DragGroup { get; set; }
+
+    /// <summary>
+    ///   Anything that tells the receiver of a <see cref="GridDrop"/> where the items came from
+    /// </summary>
+    [Parameter]
+    public object? DragTag { get; set; }
+
+    /// <summary>
+    ///   Called on the grid the items were dropped on. The grid doesn't move anything by itself.
+    /// </summary>
+    [Parameter]
+    public EventCallback<GridDrop> OnDrop { get; set; }
+
+    /// <summary>
+    ///   If false, the grid is as high as its contents instead of having its own scroll bar
+    /// </summary>
+    [Parameter]
+    public bool Scrolls { get; set; } = true;
+
+    [Parameter]
+    public bool ShowNames { get; set; } = true;
+
+    /// <summary>
+    ///   Minimum width of the items in pixels, items grow to fill the available space
+    /// </summary>
+    [Parameter]
+    public int ItemWidth { get; set; } = 128;
+
+    [Parameter]
+    public int ItemHeight { get; set; } = 192;
+
+    /// <summary>
+    ///   Description for screen readers
+    /// </summary>
+    [Parameter]
+    public string? Label { get; set; }
+
+    [Parameter]
+    public string? CssClass { get; set; }
+
+    /// <summary>
+    ///   Identifies this grid when remembering its scroll position. Needed if there are multiple grids on a page.
+    /// </summary>
+    [Parameter]
+    public string? ScrollKey { get; set; }
+
+    /// <summary>
+    ///   Scrolls an item into view
+    /// </summary>
+    public async Task ScrollToAsync(MediaItem item)
+    {
+        if (controller != null)
+            await controller.InvokeVoidAsync("scrollTo", item.Key);
+    }
+
+    [JSInvokable]
+    public void OnItemClicked(string key, bool shift)
+    {
+        var index = FindIndex(key);
+
+        if (index >= 0)
+            Selection?.Click(Items, index, shift, RangeMode);
+    }
+
+    [JSInvokable]
+    public async Task OnItemOpened(string key)
+    {
+        if (Find(key) is { } item)
+            await Open(item);
+    }
+
+    [JSInvokable]
+    public void OnMenuRequested(string key, double x, double y)
+    {
+        menuItem = Find(key);
+
+        if (menuItem == null)
+            return;
+
+        StateHasChanged();
+        menu.ShowAt(x, y);
+    }
+
+    [JSInvokable]
+    public void OnSelectAll()
+    {
+        Selection?.SelectAll(Items);
+    }
+
+    [JSInvokable]
+    public async Task OnItemsDropped(string sourceGrid, string key, string? targetKey, bool insertAfter, bool copy)
+    {
+        var source = Registry.Get(sourceGrid);
+
+        if (source?.Find(key) is not { } draggedItem)
+            return;
+
+        var items = source.Items
+            .Where(i => i == draggedItem || source.Selection?.IsSelected(i.Id) == true).ToList();
+
+        // The items may have changed during the drag
+        var targetIndex = targetKey == null ? -1 : FindIndex(targetKey);
+        if (targetKey != null && targetIndex < 0)
+            return;
+
+        var target = targetIndex < 0 ? null : Items[targetIndex];
+        var isSameGrid = source == this;
+
+        if (isSameGrid && target != null && items.Contains(target))
+            return;
+
+        var index = target == null ? Items.Count : insertAfter ? targetIndex + 1 : targetIndex;
+        await OnDrop.InvokeAsync(new GridDrop(items, source.DragTag, isSameGrid, target, insertAfter, index, copy));
+    }
 
     public async ValueTask DisposeAsync()
     {
         disposed = true;
+        Registry.Remove(id);
+        Versions.OnChanged -= ScheduleRefresh;
 
-        try
-        {
-            if (loader != null)
-            {
-                await loader.InvokeVoidAsync("dispose");
-                await loader.DisposeAsync();
-            }
+        if (listenedSelection != null)
+            listenedSelection.OnChanged -= OnSelectionChanged;
 
-            if (module != null)
-                await module.DisposeAsync();
-        }
-        catch (JSDisconnectedException)
+        if (controller != null)
         {
-            // Page is already gone, so there is nothing to clean up
+            await controller.InvokeVoidAsync("dispose");
+            await controller.DisposeAsync();
         }
+
+        if (module != null)
+            await module.DisposeAsync();
+
+        self?.Dispose();
+    }
+
+    protected override void OnInitialized()
+    {
+        Registry.Add(id, this);
+        Versions.OnChanged += ScheduleRefresh;
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (listenedSelection == Selection)
+            return;
+
+        if (listenedSelection != null)
+            listenedSelection.OnChanged -= OnSelectionChanged;
+
+        listenedSelection = Selection;
+
+        if (listenedSelection != null)
+            listenedSelection.OnChanged += OnSelectionChanged;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        try
+        if (firstRender)
         {
-            if (firstRender)
-            {
-                module = await JavaScript.InvokeAsync<IJSObjectReference>("import",
-                    "./Components/Shared/MediaGrid.razor.js");
-
-                if (disposed)
-                {
-                    await module.DisposeAsync();
-                    return;
-                }
-
-                loader = await module.InvokeAsync<IJSObjectReference>("createLoader", container);
-            }
-
-            if (loader != null && !ReferenceEquals(positionedItems, Items))
-            {
-                positionedItems = Items;
-                await loader.InvokeVoidAsync("onItemsShown");
-            }
+            self = DotNetObjectReference.Create(this);
+            module = Scripts.Get("./Components/Shared/MediaGrid.razor.js");
+            controller = module.GetObject("createGrid", container, self);
         }
-        catch (JSException e)
+
+        if (!ReferenceEquals(positionedItems, Items))
         {
-            Logger.LogError(e, "Thumbnail loading script failed");
+            positionedItems = Items;
+            await controller!.InvokeVoidAsync("onItemsShown", OnOpen.HasDelegate);
         }
+    }
+
+    private async Task Open(MediaItem item)
+    {
+        if (OnOpen.HasDelegate)
+        {
+            await OnOpen.InvokeAsync(item);
+        }
+        else if (GetItemUrl?.Invoke(item) is { } url)
+        {
+            Navigation.NavigateTo(url);
+        }
+    }
+
+    private int FindIndex(string key)
+    {
+        for (var i = 0; i < Items.Count; ++i)
+        {
+            if (Items[i].Key == key)
+                return i;
+        }
+
+        return -1;
+    }
+
+    private MediaItem? Find(string key)
+    {
+        var index = FindIndex(key);
+        return index < 0 ? null : Items[index];
+    }
+
+    private void OnSelectionChanged()
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    /// <summary>
+    ///   Updates the addresses after a short delay, as an action for multiple images sends an update for each of them
+    /// </summary>
+    private void ScheduleRefresh()
+    {
+        if (refreshScheduled)
+            return;
+
+        refreshScheduled = true;
+        _ = InvokeAsync(async () =>
+        {
+            await Task.Delay(100);
+            refreshScheduled = false;
+
+            if (!disposed)
+                StateHasChanged();
+        });
     }
 }

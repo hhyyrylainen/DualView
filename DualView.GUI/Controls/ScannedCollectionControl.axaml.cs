@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using DualView.GUI.ViewModels;
+using DualView.Shared.Utils;
 
 namespace DualView.GUI.Controls;
 
@@ -36,32 +37,9 @@ public partial class ScannedCollectionControl : UserControl
         if (itemIndex < 0)
             return;
 
-        var startIndex = itemIndex - 1;
-        while (startIndex >= 0 && !viewModel.Media[startIndex].Selected)
-            --startIndex;
-
-        if (startIndex < 0)
-        {
-            var endIndex = itemIndex + 1;
-            while (endIndex < viewModel.Media.Count && !viewModel.Media[endIndex].Selected)
-                ++endIndex;
-
-            if (endIndex < viewModel.Media.Count)
-            {
-                for (var index = itemIndex; index <= endIndex; ++index)
-                    viewModel.Media[index].Selected = true;
-
-                return;
-            }
-
-            startIndex = 0;
-        }
-        else
-        {
-            ++startIndex;
-        }
-
-        for (var index = startIndex; index <= itemIndex; ++index)
+        var (first, last) = SelectionRangeUtils.GetBidirectionalRange(viewModel.Media.Count, itemIndex,
+            index => viewModel.Media[index].Selected);
+        for (var index = first; index <= last; ++index)
             viewModel.Media[index].Selected = true;
     }
 

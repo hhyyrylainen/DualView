@@ -29,6 +29,8 @@ public class ServerLoggerProvider : ILoggerProvider
 
     private class ServerLogger : ILogger
     {
+        private const int MaxLength = 10000;
+
         private readonly string categoryName;
         private readonly HttpClient httpClient;
 
@@ -58,26 +60,33 @@ public class ServerLoggerProvider : ILoggerProvider
             if (categoryName.StartsWith("System.Net.Http"))
                 return;
 
+            var logModel = new LogForwardRequest
+            {
+                Level = logLevel.ToString(),
+                Message = Truncate($"{categoryName}|{formatter(state, exception)}"),
+                Exception = exception != null ? Truncate(exception.ToString()) : null,
+            };
+
+            _ = SendAsync(logModel);
+        }
+
+        private static string Truncate(string text)
+        {
+            // Longer ones are rejected by the server
+            return text.Length > MaxLength ? text[..MaxLength] : text;
+        }
+
+        private async Task SendAsync(LogForwardRequest logModel)
+        {
             try
             {
-                var message = formatter(state, exception);
-
-                var logModel = new LogForwardRequest
-                {
-                    Level = logLevel.ToString(),
-                    Message = $"{categoryName}|{message}",
-                    Exception = exception?.ToString(),
-                };
-
-                // TODO: shouldn't this be waited because otherwise the exception is not caught?
-                // Maybe with Task.Run?
-                httpClient.PostAsJsonAsync("api/v1/logs", logModel).ConfigureAwait(false);
+                using var response = await httpClient.PostAsJsonAsync("api/v1/logs", logModel);
             }
-            catch(Exception e)
+            catch (Exception e)
             {
                 // Swallow errors if logging fails to not recursively call this
                 // But write to the browser console for debugging help
-                Console.WriteLine(e);
+                Console.WriteLine($"Could not send a log message to the server: {e.Message}");
             }
         }
     }

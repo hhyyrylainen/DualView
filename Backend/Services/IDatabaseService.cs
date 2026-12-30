@@ -23,6 +23,16 @@ public interface IDatabaseService : IDatabaseCommonService, IDisposable
     public Task SaveViewTimestampsAsync(IReadOnlyDictionary<long, DateTime> mediaViews,
         IReadOnlyDictionary<long, DateTime> collectionViews, CancellationToken cancellationToken);
 
+    // Web login
+    public Task<WebLogin?> GetWebLoginAsync();
+
+    /// <summary>
+    ///   Replaces the web login password data
+    /// </summary>
+    /// <param name="passwordHash">Hash of the password or null to remove the password</param>
+    /// <param name="securityStamp">New stamp that valid login cookies must have</param>
+    public Task SetWebLoginAsync(string? passwordHash, string securityStamp);
+
     // Media folders
     public Task<List<MediaFolder>> GetMediaFoldersAsync(long? limitToParent = null);
     public Task<MediaFolder?> GetMediaFolderAsync(long id);

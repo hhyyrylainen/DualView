@@ -1,8 +1,5 @@
 @page "/"
-@implements IDisposable
-@inject IClientDatabaseService DatabaseService
-@inject ISignalRService SignalRService
-@inject NavigationManager Navigation
+@inherits LiveComponentBase
 @inject ILogger<Home> Logger
 
 <PageTitle>DualView - @(collectionName ?? "Collection")</PageTitle>
@@ -17,9 +14,22 @@
         <input id="path-input" class="form-control form-control-sm" autocomplete="off" @bind="enteredPath"/>
     </form>
 
+    <div class="search-bar">
+        <DebouncedInput @key="@((CurrentPath, CollectionId))" Value="@SearchText" ValueChanged="Search"
+                        ReportWhenRemoved="false" DelayMilliseconds="333" CssClass="form-control-sm" type="search" placeholder="Search..."
+                        aria-label="Search"/>
+        <label class="search-recursive">
+            <input type="checkbox" class="form-check-input" checked="@Recursive" @onchange="ToggleRecursive"/>
+            Recursive
+        </label>
+    </div>
+
     @if (collectionName != null)
     {
-        <h1 class="collection-header">Collection: @collectionName</h1>
+        <div class="collection-bar">
+            <h1 class="collection-header">Collection: @collectionName</h1>
+            <a class="btn btn-outline-secondary btn-sm" href="@($"collection/{CollectionId}")">Full View</a>
+        </div>
     }
 
     @if (errorMessage != null)
@@ -30,14 +40,23 @@
         </div>
     }
 
-    <main class="items @(loading ? "items-loading" : null)">
+    <div class="items @(loading ? "items-loading" : null)">
         @if (items != null)
         {
-            <MediaGrid Items="items" GetItemUrl="GetItemUrl"/>
+            <MediaGrid Items="items" GetItemUrl="GetItemUrl" GetViewUrl="GetViewUrl" Label="Contents">
+                <MenuContent Context="item">
+                    @if (item.Type == MediaItemType.Folder)
+                    {
+                        <MenuItem OnClick="() => RenameFolder(item)">Rename</MenuItem>
+                    }
+                </MenuContent>
+            </MediaGrid>
 
             @if (items.Count == 0 && !loading)
             {
-                <p class="items-message text-secondary">Nothing here</p>
+                <p class="items-message text-secondary">
+                    @(string.IsNullOrWhiteSpace(SearchText) ? "Nothing here" : "Nothing found")
+                </p>
             }
         }
         else if (loading)
@@ -46,40 +65,29 @@
                 <LoadingSpinner/>
             </div>
         }
-    </main>
+    </div>
 
     <footer class="bottom-bar">
-        <span>@(connected ? "Connected to backend" : "Disconnected from backend")</span>
-
-        <div class="pagination-controls">
-            <button type="button" class="btn btn-outline-secondary btn-sm" aria-label="Previous page"
-                    disabled="@(CurrentPage <= 1)" @onclick="() => GoToPage(CurrentPage - 1)">
-                &lt;
-            </button>
-            <span>@CurrentPage / @totalPages</span>
-            <button type="button" class="btn btn-outline-secondary btn-sm" aria-label="Next page"
-                    disabled="@(CurrentPage >= totalPages)" @onclick="() => GoToPage(CurrentPage + 1)">
-                &gt;
-            </button>
+        <div class="ms-auto">
+            <PaginationBar Page="CurrentPage" TotalPages="totalPages" OnPageSelected="GoToPage"/>
         </div>
     </footer>
 </div>
 
 @code {
     private const int PageSize = 100;
+    private const int MaxFolderNameLength = 200;
     private const string RootPath = "/";
 
-    private List<ConfiguredMediaInfo>? items;
+    private List<MediaItem>? items;
     private string enteredPath = RootPath;
     private string? collectionName;
     private string? errorMessage;
     private long? currentFolderId;
     private int totalPages = 1;
     private bool loading = true;
-    private bool connected;
-    private bool disposed;
 
-    private (string Path, long? CollectionId, int Page)? loadedLocation;
+    private (string Path, long? CollectionId, long? FolderId, int Page, string? Search, bool Recursive)? loadedLocation;
 
     /// <summary>
     ///   Incremented on each load to be able to ignore results that arrive after the user has already moved elsewhere
@@ -94,44 +102,44 @@
     [SupplyParameterFromQuery(Name = "collection")]
     public long? CollectionId { get; set; }
 
+    /// <summary>
+    ///   Folder to open when the path isn't known. This is replaced with the path when loading.
+    /// </summary>
+    [SupplyParameterFromQuery(Name = "folder")]
+    public long? FolderId { get; set; }
+
     [SupplyParameterFromQuery(Name = "page")]
     public int? PageParameter { get; set; }
 
+    [SupplyParameterFromQuery(Name = "search")]
+    public string? SearchText { get; set; }
+
+    [SupplyParameterFromQuery(Name = "recursive")]
+    public bool Recursive { get; set; }
+
     private string CurrentPath => string.IsNullOrWhiteSpace(PathParameter) ? RootPath : PathParameter;
     private int CurrentPage => Math.Max(1, PageParameter ?? 1);
-    private bool CanNavigateUp => CollectionId != null || CurrentPath != RootPath;
 
-    public void Dispose()
+    private bool CanNavigateUp => CollectionId != null || CurrentPath != RootPath ||
+        !string.IsNullOrEmpty(SearchText);
+
+    protected override void Subscribe()
     {
-        disposed = true;
-
-        SignalRService.OnConnectionStatusChanged -= OnConnectionStatusChanged;
-        SignalRService.OnMediaFoldersUpdated -= OnMediaFoldersUpdated;
-        SignalRService.OnMediaFolderContentsUpdated -= OnMediaFolderContentsUpdated;
+        SignalR.OnMediaFoldersUpdated += OnMediaFoldersUpdated;
+        SignalR.OnMediaFolderContentsUpdated += OnMediaFolderContentsUpdated;
+        SignalR.OnCollectionContentsUpdated += OnCollectionContentsUpdated;
     }
 
-    protected override void OnInitialized()
+    protected override void Unsubscribe()
     {
-        // Data is only loaded in the browser as otherwise it would be fetched twice due to prerendering
-        if (!RendererInfo.IsInteractive)
-            return;
-
-        SignalRService.OnConnectionStatusChanged += OnConnectionStatusChanged;
-        SignalRService.OnMediaFoldersUpdated += OnMediaFoldersUpdated;
-        SignalRService.OnMediaFolderContentsUpdated += OnMediaFolderContentsUpdated;
-
-        connected = SignalRService.IsConnected;
-
-        // This is not waited for to not delay showing the items
-        _ = SignalRService.StartConnectionAsync();
+        SignalR.OnMediaFoldersUpdated -= OnMediaFoldersUpdated;
+        SignalR.OnMediaFolderContentsUpdated -= OnMediaFolderContentsUpdated;
+        SignalR.OnCollectionContentsUpdated -= OnCollectionContentsUpdated;
     }
 
     protected override async Task OnParametersSetAsync()
     {
-        if (!RendererInfo.IsInteractive)
-            return;
-
-        var location = (CurrentPath, CollectionId, CurrentPage);
+        var location = (CurrentPath, CollectionId, FolderId, CurrentPage, SearchText, Recursive);
 
         if (loadedLocation == location)
             return;
@@ -139,6 +147,11 @@
         loadedLocation = location;
         enteredPath = CurrentPath;
         await LoadItems();
+    }
+
+    protected override Task RefreshAsync()
+    {
+        return LoadItems();
     }
 
     private static string GetParentPath(string path)
@@ -156,24 +169,34 @@
 
         try
         {
-            List<ConfiguredMediaInfo> newItems;
+            if (FolderId is { } folderToOpen)
+            {
+                var path = await Database.GetMediaFolderPath(folderToOpen);
+
+                if (version == loadVersion)
+                    Navigation.NavigateTo(GetLocationUrl(path, search: SearchText), replace: true);
+
+                return;
+            }
+
+            List<MediaItem> newItems;
             int totalItems;
             string? newCollectionName = null;
             long? newFolderId = null;
 
             if (CollectionId is { } collectionId)
             {
-                var collectionTask = DatabaseService.GetCollectionAsync(collectionId);
-                var (contents, total) =
-                    await DatabaseService.GetCollectionContents(collectionId, CurrentPage - 1, PageSize);
+                var collectionTask = Database.GetCollectionAsync(collectionId);
+                var (contents, total) = await Database.GetCollectionContents(collectionId, CurrentPage - 1, PageSize,
+                    CollectionSortColumn.CollectionOrder, SortDirection.Ascending, SearchText);
 
                 newCollectionName = (await collectionTask)?.Name;
-                newItems = contents.Select(m => new ConfiguredMediaInfo(m)).ToList();
+                newItems = contents.Select(MediaItem.From).ToList();
                 totalItems = total;
             }
             else
             {
-                var folder = await DatabaseService.GetMediaFolderFromPathAsync(CurrentPath);
+                var folder = await Requests.GetOrNullAsync(() => Database.GetMediaFolderFromPathAsync(CurrentPath));
 
                 if (version != loadVersion)
                     return;
@@ -185,8 +208,9 @@
                 }
 
                 newFolderId = folder.Id;
-                (newItems, totalItems) = await DatabaseService.GetMediaFolderContents(folder.Id, CurrentPage - 1,
-                    PageSize, FolderSortColumn.Name, SortDirection.Ascending);
+                (var contents, totalItems) = await Database.GetMediaFolderContents(folder.Id, CurrentPage - 1,
+                    PageSize, FolderSortColumn.Name, SortDirection.Ascending, SearchText, Recursive);
+                newItems = contents.Select(MediaItem.From).ToList();
             }
 
             if (version != loadVersion)
@@ -195,7 +219,7 @@
             items = newItems;
             collectionName = newCollectionName;
             currentFolderId = newFolderId;
-            totalPages = Math.Max(1, (int)Math.Ceiling(totalItems / (double)PageSize));
+            totalPages = PaginationBar.CalculateTotalPages(totalItems, PageSize);
             loading = false;
         }
         catch (Exception e)
@@ -217,22 +241,37 @@
         loading = false;
     }
 
-    private string? GetItemUrl(ConfiguredMediaInfo item)
+    private string? GetItemUrl(MediaItem item)
     {
-        if (item.IsFolder)
-            return GetLocationUrl(CurrentPath.TrimEnd('/') + "/" + item.Name);
-
-        // TODO: open individual media once there is a media viewer
-        return item.IsCollection ? GetLocationUrl(CurrentPath, item.Id) : null;
+        switch (item.Type)
+        {
+            case MediaItemType.Folder:
+                // Recursive search finds folders that aren't directly in the current one
+                return Recursive && !string.IsNullOrWhiteSpace(SearchText)
+                    ? GetLocationUrl(RootPath, folderId: item.Id, search: SearchText)
+                    : GetLocationUrl(CurrentPath.TrimEnd('/') + "/" + item.Name, search: SearchText);
+            case MediaItemType.Collection:
+                return GetLocationUrl(CurrentPath, item.Id);
+            default:
+                return ViewerService.GetPageUrl(item.Id, CollectionId);
+        }
     }
 
-    private string GetLocationUrl(string path, long? collectionId = null, int page = 1)
+    private string? GetViewUrl(MediaItem item)
+    {
+        return item.Type == MediaItemType.Collection ? $"collection/{item.Id}" : GetItemUrl(item);
+    }
+
+    private string GetLocationUrl(string path, long? collectionId = null, int page = 1, string? search = null,
+        long? folderId = null)
     {
         return Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
         {
             ["path"] = path == RootPath ? null : path,
             ["collection"] = collectionId,
+            ["folder"] = folderId,
             ["page"] = page <= 1 ? null : page,
+            ["search"] = string.IsNullOrWhiteSpace(search) ? null : search,
         });
     }
 
@@ -240,7 +279,7 @@
     {
         var path = "/" + enteredPath.Trim().Trim('/');
         enteredPath = path;
-        Navigation.NavigateTo(GetLocationUrl(path));
+        Navigation.NavigateTo(GetLocationUrl(path, search: SearchText));
     }
 
     private void NavigateUp()
@@ -250,39 +289,55 @@
 
     private void GoToPage(int page)
     {
-        Navigation.NavigateTo(GetLocationUrl(CurrentPath, CollectionId, page));
+        Navigation.NavigateTo(GetLocationUrl(CurrentPath, CollectionId, page, SearchText));
     }
 
-    private void OnConnectionStatusChanged(bool isConnected)
+    private void Search(string text)
     {
-        _ = InvokeAsync(() =>
+        // Only the start and end of a search are separate steps in the browser history
+        var replace = !string.IsNullOrEmpty(SearchText) && !string.IsNullOrEmpty(text);
+        Navigation.NavigateTo(GetLocationUrl(CurrentPath, CollectionId, search: text), replace: replace);
+    }
+
+    private void ToggleRecursive()
+    {
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
         {
-            connected = isConnected;
-            StateHasChanged();
-        });
+            ["recursive"] = Recursive ? null : true,
+            ["page"] = null,
+        }), replace: true);
+    }
+
+    private async Task RenameFolder(MediaItem folder)
+    {
+        await Dialogs.ShowRename(folder.Name, async name =>
+        {
+            var trimmedName = name.Trim();
+            if (trimmedName.Length == 0)
+                return "Folder name cannot be empty";
+
+            if (trimmedName.Length > MaxFolderNameLength)
+                return $"Folder name cannot be longer than {MaxFolderNameLength} characters";
+
+            return await Database.GetMediaFolderAsync(folder.Id) == null ? "Folder not found" : null;
+        }, name => Database.RenameMediaFolder(folder.Id, name.Trim()));
     }
 
     private void OnMediaFoldersUpdated()
     {
         if (CollectionId == null)
-            RefreshInBackground();
+            RunInBackground("Failed to refresh", LoadItems);
     }
 
     private void OnMediaFolderContentsUpdated(long folderId)
     {
         if (folderId == currentFolderId)
-            RefreshInBackground();
+            RunInBackground("Failed to refresh", LoadItems);
     }
 
-    private void RefreshInBackground()
+    private void OnCollectionContentsUpdated(long collectionId)
     {
-        _ = InvokeAsync(async () =>
-        {
-            if (disposed)
-                return;
-
-            await LoadItems();
-            StateHasChanged();
-        });
+        if (collectionId == CollectionId)
+            RunInBackground("Failed to refresh", LoadItems);
     }
 }

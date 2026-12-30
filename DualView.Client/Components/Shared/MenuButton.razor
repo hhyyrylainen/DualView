@@ -1,0 +1,29 @@
+<button type="button" class="btn @ButtonClass dropdown-toggle" aria-haspopup="menu" title="@Title"
+        aria-label="@Title" disabled="@Disabled" @ref="button" @onclick="() => menu.ShowBelow(button)">
+    @Text
+</button>
+<Menu @ref="menu">@ChildContent</Menu>
+
+@code {
+    private ElementReference button;
+    private Menu menu = null!;
+
+    [Parameter]
+    public string? Text { get; set; }
+
+    /// <summary>
+    ///   Description of the button, needed when the text doesn't explain it well enough
+    /// </summary>
+    [Parameter]
+    public string? Title { get; set; }
+
+    [Parameter]
+    public string ButtonClass { get; set; } = "btn-outline-secondary btn-sm";
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required RenderFragment ChildContent { get; set; }
+}

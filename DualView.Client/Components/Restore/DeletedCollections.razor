@@ -1,0 +1,34 @@
+@inherits DeletedItemsBase<DeletedItem>
+
+<DeletedItemList Items="Items" LoadFailed="LoadFailed" Label="Deleted collections" IsRestoring="IsRestoring"
+                 OnRestore="Restore"/>
+
+@code {
+    protected override string ItemName => "collection";
+
+    protected override void Subscribe()
+    {
+        SignalR.OnCollectionUpdated += OnCollectionUpdated;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnCollectionUpdated -= OnCollectionUpdated;
+    }
+
+    protected override async Task<IReadOnlyList<DeletedItem>> FetchAsync()
+    {
+        return (await Database.GetDeletedCollectionsAsync(DeletedItemList.MaxItems + 1))
+            .Select(c => new DeletedItem(c.Id, c.Name, c.UpdatedAt)).ToList();
+    }
+
+    protected override Task RestoreOnServerAsync(long id)
+    {
+        return Database.RestoreCollectionAsync(id);
+    }
+
+    private void OnCollectionUpdated(long id)
+    {
+        ScheduleRefresh();
+    }
+}

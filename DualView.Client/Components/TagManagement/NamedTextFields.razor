@@ -1,0 +1,34 @@
+@* Fields for creating and editing a modifier or a super alias *@
+
+<FormRow Label="@NameLabel" InputId="@($"{idStart}-name")">
+    <input id="@($"{idStart}-name")" class="form-control form-control-sm" autocomplete="off" value="@Value.Name"
+           @oninput="e => ValueChanged.InvokeAsync(Value with { Name = GetText(e) })"/>
+</FormRow>
+<FormRow Label="@TextLabel" InputId="@($"{idStart}-text")">
+    <textarea id="@($"{idStart}-text")" class="form-control form-control-sm" rows="3" value="@Value.Text"
+              @oninput="e => ValueChanged.InvokeAsync(Value with { Text = GetText(e) })"></textarea>
+</FormRow>
+
+@code {
+    private readonly string idStart = $"item-{Guid.NewGuid():N}";
+
+    [Parameter]
+    [EditorRequired]
+    public required NamedText Value { get; set; }
+
+    [Parameter]
+    public EventCallback<NamedText> ValueChanged { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required string NameLabel { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required string TextLabel { get; set; }
+
+    private static string GetText(ChangeEventArgs e)
+    {
+        return e.Value as string ?? string.Empty;
+    }
+}

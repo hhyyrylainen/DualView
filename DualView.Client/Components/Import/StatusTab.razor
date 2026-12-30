@@ -1,0 +1,222 @@
+@using DualView.Client.Components.Import.Status
+@inherits ImporterTabBase
+@inject ClipboardService Clipboard
+
+<div class="status">
+    <div class="status-events" role="list" aria-label="Remote scan events">
+        @if (loaded && events.Count == 0)
+        {
+            <p class="p-3 text-secondary">No events.</p>
+        }
+
+        @* Only creates the rows that are visible *@
+        <Virtualize Items="events" Context="item" ItemSize="80">
+            <RemoteScanEventRow @key="item" Item="item"
+                                OnCopyReferrer="() => Copy(item.Event.ReferrerUrl)"
+                                OnAcknowledge="() => Acknowledge(item)"
+                                OnMenuRequested="button => ShowMenu(item, button)"/>
+        </Virtualize>
+    </div>
+
+    <div class="status-actions">
+        <button type="button" class="btn btn-outline-secondary" @onclick="SkipCurrentRetries"
+                title="Stops retrying the image currently being downloaded (for example, when it is permanently broken) and moves on to the next one">
+            Skip current image retries
+        </button>
+        <button type="button" class="btn btn-outline-secondary" @onclick="Clear">Clear all</button>
+    </div>
+</div>
+
+<Menu @ref="menu">
+    @if (menuItem != null)
+    {
+        <MenuItem OnClick="() => Copy(menuItem.Event.MainUrl)"
+                  Disabled="string.IsNullOrEmpty(menuItem.Event.MainUrl)">
+            Copy Main URL
+        </MenuItem>
+
+        @if (menuItem.ReferrerLink != null)
+        {
+            <a class="dropdown-item" role="menuitem" href="@menuItem.ReferrerLink" target="_blank"
+               rel="noopener noreferrer">Open Referrer</a>
+        }
+
+        @if (menuItem is { NeedsAttention: true, MainLink: not null })
+        {
+            <a class="dropdown-item" role="menuitem" href="@menuItem.MainLink" target="_blank"
+               rel="noopener noreferrer" @onclick="() => Acknowledge(menuItem)">Open and Acknowledge</a>
+        }
+    }
+</Menu>
+
+@code {
+    private const int MaximumEvents = 1000;
+
+    private readonly List<RemoteScanEventItem> events = [];
+
+    /// <summary>
+    ///   Updates received while loading, as the loaded data may be from before them
+    /// </summary>
+    private readonly List<Action> updatesDuringLoad = [];
+
+    private Menu menu = null!;
+    private RemoteScanEventItem? menuItem;
+    private string? shownTitle;
+    private int loadVersion;
+    private bool loading;
+    private bool loaded;
+
+    protected override void Subscribe()
+    {
+        SignalR.OnRemoteScanEventRecorded += OnEventRecorded;
+        SignalR.OnRemoteScanEventsAcknowledged += OnEventsAcknowledged;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnRemoteScanEventRecorded -= OnEventRecorded;
+        SignalR.OnRemoteScanEventsAcknowledged -= OnEventsAcknowledged;
+    }
+
+    protected override Task OnInitializedAsync()
+    {
+        return TryAsync("Failed to load remote scan events", LoadAsync);
+    }
+
+    protected override Task RefreshAsync()
+    {
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var version = ++loadVersion;
+        loading = true;
+        updatesDuringLoad.Clear();
+
+        try
+        {
+            var loadedEvents = await BackendAPI.GetRemoteScanEvents();
+
+            if (version != loadVersion)
+                return;
+
+            events.Clear();
+            events.AddRange(loadedEvents.TakeLast(MaximumEvents).Select(e => new RemoteScanEventItem(e)));
+            loaded = true;
+        }
+        finally
+        {
+            if (version == loadVersion)
+            {
+                loading = false;
+
+                foreach (var update in updatesDuringLoad)
+                    update();
+
+                updatesDuringLoad.Clear();
+                await UpdateTitle();
+            }
+        }
+    }
+
+    private void OnEventRecorded(RemoteScanEventDTO scanEvent)
+    {
+        RunUpdate(() => Add(new RemoteScanEventItem(scanEvent)));
+    }
+
+    private void OnEventsAcknowledged(string? mainUrl, string? referrerUrl)
+    {
+        RunUpdate(() => MarkAcknowledged(mainUrl, referrerUrl));
+    }
+
+    private void RunUpdate(Action update)
+    {
+        RunInBackground("Failed to update remote scan events", async () =>
+        {
+            if (loading)
+                updatesDuringLoad.Add(update);
+
+            // Also done immediately in case the loading takes long or fails
+            update();
+            await UpdateTitle();
+        });
+    }
+
+    private void Add(RemoteScanEventItem item)
+    {
+        // An event received during loading can also be in the loaded data. It is then one of the last ones.
+        if (events.AsEnumerable().Reverse().Take(100).Any(item.IsSameEvent))
+            return;
+
+        events.Add(item);
+
+        if (events.Count > MaximumEvents)
+            events.RemoveRange(0, events.Count - MaximumEvents);
+    }
+
+    private void MarkAcknowledged(string? mainUrl, string? referrerUrl)
+    {
+        foreach (var item in events.Where(e => e.HasAddresses(mainUrl, referrerUrl)))
+            item.MarkAcknowledged();
+    }
+
+    private async Task UpdateTitle()
+    {
+        var count = events.Count(e => e.NeedsAttention);
+        var title = count == 0 ? "Status" : $"Status ({count})";
+
+        if (title == shownTitle || Disposed)
+            return;
+
+        shownTitle = title;
+        await OnTitleChanged.InvokeAsync(title);
+    }
+
+    private void ShowMenu(RemoteScanEventItem item, ElementReference button)
+    {
+        menuItem = item;
+        menu.ShowBelow(button);
+    }
+
+    private async Task Copy(string? text)
+    {
+        if (!string.IsNullOrEmpty(text))
+            await Clipboard.CopyAsync(text);
+    }
+
+    /// <summary>
+    ///   Acknowledges all events with the same addresses, so that retries of the same scan don't need to be
+    ///   acknowledged one by one
+    /// </summary>
+    private async Task Acknowledge(RemoteScanEventItem item)
+    {
+        var (mainUrl, referrerUrl) = (item.Event.MainUrl, item.Event.ReferrerUrl);
+
+        MarkAcknowledged(mainUrl, referrerUrl);
+        await UpdateTitle();
+        await TryAsync("Failed to save acknowledgement on the server",
+            () => BackendAPI.AcknowledgeRemoteScanEvents(mainUrl, referrerUrl));
+    }
+
+    private async Task Clear()
+    {
+        await TryAsync("Failed to clear remote scan events", async () =>
+        {
+            // New events may be received before the response
+            var cleared = events.ToHashSet();
+            await BackendAPI.ClearRemoteScanEvents();
+            events.RemoveAll(cleared.Contains);
+            await UpdateTitle();
+        });
+    }
+
+    private async Task SkipCurrentRetries()
+    {
+        await TryAsync("Failed to skip current download retries", async () =>
+        {
+            if (!await BackendAPI.SkipCurrentRemoteDownloadRetries())
+                Dialogs.ShowNotice("No remote download was in progress to skip.");
+        });
+    }
+}

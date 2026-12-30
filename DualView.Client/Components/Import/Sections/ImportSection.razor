@@ -1,0 +1,853 @@
+@* One section of the importer. Listens to updates and loads its own data after getting the initial data. *@
+@using System.Net
+@inherits LiveComponentBase
+@inject ViewerService Viewer
+@inject MediaVersions Versions
+
+<section class="import-section @(Expanded ? "expanded" : null)" aria-label="@($"Import section {name}")">
+    <div class="section-bar">
+        <label class="section-option">
+            <input type="checkbox" class="form-check-input" @bind="isActive" @bind:after="SaveActive"/>
+            Active
+        </label>
+        <div class="section-name" @onfocusin="() => nameFocused = true" @onfocusout="OnNameLeft">
+            <AutocompleteInput Value="@name" ValueChanged="OnNameTyped" Search="SearchNames" MinimumLength="3"
+                               OnSuggestionSelected="SaveNow" OnEnter="SaveNow" CssClass="form-control-sm"
+                               placeholder="Collection name" aria-label="Collection name"/>
+        </div>
+        <div class="btn-group btn-group-sm" role="group" aria-label="Shown part of the section">
+            @foreach (var view in Enum.GetValues<SectionView>())
+            {
+                <button type="button" class="btn btn-outline-secondary @(view == currentView ? "active" : null)"
+                        aria-pressed="@(view == currentView ? "true" : "false")" @onclick="() => ShowView(view)">
+                    @(view == SectionView.Collapsed ? "Collapse" : view.ToString())
+                </button>
+            }
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" disabled="@importing" @onclick="Import">Import</button>
+    </div>
+
+    <div class="collection-view" hidden="@(currentView != SectionView.Collection)">
+        <div class="section-tools">
+            <label class="section-option">
+                <input type="checkbox" class="form-check-input" @bind="keepWhenEmpty" @bind:after="SaveSettings"/>
+                Keep even when empty
+            </label>
+            @RemoveAfterImportOption
+            @PreventFullImportOption
+            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="Clone">Clone</button>
+            @if (!Expanded)
+            {
+                <a class="btn btn-outline-secondary btn-sm" target="_blank" href="@($"import/section/{Id}")">
+                    Pop Out
+                </a>
+            }
+            <button type="button" class="btn btn-danger btn-sm" @onclick="Delete">DELETE</button>
+        </div>
+        <div class="collection-settings">
+            <div class="target-folder" role="group" aria-label="Target folder">
+                <h3 class="part-title">Target folder:</h3>
+                <div class="folder-area">
+                    @if (folderPath != null)
+                    {
+                        <FolderPicker Path="@folderPath" PathChanged="ChangeFolder"/>
+                    }
+                </div>
+            </div>
+            <div class="collection-tags">
+                <TagEditor Source="TagSource.UploadSection" TargetIds="sectionIds" Title="Collection tags:"/>
+            </div>
+        </div>
+    </div>
+
+    @if (imagesOpened)
+    {
+        <div class="images-view" hidden="@(currentView != SectionView.Images)">
+            <SelectionView Selection="selection">
+                <div class="section-tools">
+                    <button type="button" class="btn btn-danger btn-sm" disabled="@(selection.Count == 0)"
+                            @onclick="RemoveSelected">
+                        Remove Selected
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm"
+                            disabled="@(items.Count < 2 || selection.Count == 1)" @onclick="Reverse">
+                        Reverse Images
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@(selection.Count == 0)"
+                            @onclick="selection.Clear">
+                        Deselect All
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@(items.Count < 2)"
+                            @onclick="() => Sort(VisualSimilaritySortMode.Paired)">
+                        Sort by visual similarity
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@(items.Count < 2)"
+                            title="Keeps whole sequences of similar images together instead of only pairs"
+                            @onclick="() => Sort(VisualSimilaritySortMode.Grouped)">
+                        Sort by visual similarity (grouped)
+                    </button>
+                </div>
+            </SelectionView>
+            <div class="section-tools">
+                @RemoveAfterImportOption
+                @PreventFullImportOption
+                <label class="section-option">
+                    <input type="checkbox" class="form-check-input" @bind="bigPreviews"/>
+                    Big Previews
+                </label>
+                <label class="section-option">
+                    <input type="checkbox" class="form-check-input" @bind="deselectAfterImport"/>
+                    Auto deselect after import
+                </label>
+                <label class="section-option">
+                    <input type="checkbox" class="form-check-input" @bind="editImageTags"/>
+                    Edit Image Tags
+                </label>
+                @if (similarityGroups != null)
+                {
+                    <label class="section-option" title="Draws a marker after each group the last visual similarity sort created. Hover a marker for group details.">
+                        <input type="checkbox" class="form-check-input" @bind="showGroups"
+                               @bind:after="UpdateGroupMarkers"/>
+                        Show similarity groups
+                    </label>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="ClearGroups">
+                        Clear groups
+                    </button>
+                    <span class="groups-text">@SimilarityGroupUtils.FormatSummary(similarityGroups)</span>
+                }
+            </div>
+            <div class="images-content @(bigPreviews ? "big" : null)">
+                <div class="images-area">
+                    <div class="images-grid">
+                        <SectionGrid Items="items" Selection="selection" Markers="groupMarkers" Big="bigPreviews"
+                                     DragTag="this" OnOpen="OpenViewer" OnDrop="HandleDrop"
+                                     ScrollKey="@Id.ToString()"/>
+                    </div>
+                </div>
+                @if (editImageTags)
+                {
+                    <SelectionView Selection="selection">
+                        @{
+                            var selected = selection.GetInOrder(items);
+                            var preview = selected.Count > 0 ? items.First(i => i.Id == selected[0]) : null;
+                        }
+                        <div class="image-tags" role="group" aria-label="Image tags">
+                            <div class="image-preview">
+                                @if (preview != null)
+                                {
+                                    <MediaView Url="@Versions.GetContentUrl(preview)" Type="@preview.MediaType"
+                                               Name="@preview.Name"/>
+                                }
+                            </div>
+                            <div class="selected-media">
+                                <span>@GetSelectedText(selected)</span>
+                                @if (preview != null)
+                                {
+                                    <button type="button" class="btn btn-outline-secondary btn-sm"
+                                            @onclick="() => OpenViewer(preview)">
+                                        View
+                                    </button>
+                                }
+                            </div>
+                            <TagEditor Source="TagSource.Media" TargetIds="selected"/>
+                        </div>
+                    </SelectionView>
+                }
+            </div>
+        </div>
+    }
+
+    <div class="section-status">
+        <SelectionView Selection="selection">
+            <span class="image-count">Images: @items.Count (@selection.Count selected)</span>
+        </SelectionView>
+        <span class="import-status" role="status">@importStatus</span>
+    </div>
+</section>
+
+@code {
+    private const int NameSaveDelay = 1000;
+    private const int StatusShownTime = 15000;
+
+    private readonly GridSelection selection = new();
+    private readonly SemaphoreSlim saveLock = new(1, 1);
+
+    /// <summary>
+    ///   Operations that change the images need to be done one at a time, as they depend on the current order
+    /// </summary>
+    private readonly SemaphoreSlim imagesLock = new(1, 1);
+
+    private readonly LatestLoader loader;
+
+    private long[] sectionIds = [];
+    private List<MediaItem> items = [];
+    private bool initialized;
+
+    // Set when there may be changes on the server that are loaded once this is visible again
+    private bool outdated;
+    private bool missing;
+
+    private string name = string.Empty;
+    private string serverName = string.Empty;
+    private bool nameChanged;
+    private bool nameFocused;
+    private int nameVersion;
+
+    private bool isActive;
+    private bool keepWhenEmpty;
+    private bool removeAfterImport;
+    private bool preventFullImport;
+    private long targetFolderId;
+
+    private string? folderPath;
+    private long? shownFolderId;
+    private int folderVersion;
+    private Task<bool> folderChange = Task.FromResult(true);
+
+    // These are used to detect if settings from the server are older than what the user has changed
+    private int settingsVersion;
+    private int pendingSaves;
+
+    private SectionView currentView = SectionView.Collection;
+    private bool imagesOpened;
+    private bool bigPreviews;
+    private bool deselectAfterImport;
+    private bool editImageTags;
+
+    private VisualSimilarityGroupsDTO? similarityGroups;
+    private Dictionary<long, SimilarityGroupMarker> groupMarkers = new();
+    private bool showGroups = true;
+    private int groupsVersion;
+
+    private bool importing;
+    private string? importStatus;
+    private int statusVersion;
+
+    public ImportSection()
+    {
+        loader = new LatestLoader(LoadSection);
+    }
+
+    private enum SectionView
+    {
+        Collection,
+        Images,
+        Collapsed,
+    }
+
+    /// <summary>
+    ///   The initial data of the section. Later changes are loaded by this component.
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public required UploadSectionDTO Section { get; set; }
+
+    /// <summary>
+    ///   When false changes are not loaded until this is active again
+    /// </summary>
+    [Parameter]
+    public bool Active { get; set; } = true;
+
+    /// <summary>
+    ///   Fills all of the available height, used when only one section is shown
+    /// </summary>
+    [Parameter]
+    public bool Expanded { get; set; }
+
+    /// <summary>
+    ///   Called when the name changes on the server
+    /// </summary>
+    [Parameter]
+    public EventCallback<string> OnNameChanged { get; set; }
+
+    /// <summary>
+    ///   Called when the section no longer exists
+    /// </summary>
+    [Parameter]
+    public EventCallback OnMissing { get; set; }
+
+    private long Id => sectionIds[0];
+
+    private RenderFragment RemoveAfterImportOption =>
+        @<label class="section-option">
+            <input type="checkbox" class="form-check-input" @bind="removeAfterImport" @bind:after="SaveSettings"/>
+            Remove items after adding
+        </label>;
+
+    private RenderFragment PreventFullImportOption =>
+        @<label class="section-option">
+            <input type="checkbox" class="form-check-input" @bind="preventFullImport" @bind:after="SaveSettings"/>
+            Prevent full import
+        </label>;
+
+    protected override void Subscribe()
+    {
+        SignalR.OnUploadSectionActiveChanged += OnUploadSectionActiveChanged;
+        SignalR.OnUploadSectionUpdated += OnUploadSectionUpdated;
+        SignalR.OnUploadSectionContentsUpdated += OnUploadSectionUpdated;
+        SignalR.OnUploadSectionsUpdated += OnUploadSectionsUpdated;
+        Versions.OnChanged += OnMediaVersionsChanged;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnUploadSectionActiveChanged -= OnUploadSectionActiveChanged;
+        SignalR.OnUploadSectionUpdated -= OnUploadSectionUpdated;
+        SignalR.OnUploadSectionContentsUpdated -= OnUploadSectionUpdated;
+        SignalR.OnUploadSectionsUpdated -= OnUploadSectionsUpdated;
+        Versions.OnChanged -= OnMediaVersionsChanged;
+    }
+
+    protected override void OnDispose()
+    {
+        // The last change shouldn't be lost if the page is left immediately after typing
+        if (nameChanged && !missing)
+            _ = SaveNameAfterLeaving();
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        sectionIds = [Section.Id];
+        await Apply(Section, true);
+        initialized = true;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (initialized && Active && outdated)
+            await Refresh();
+    }
+
+    protected override async Task RefreshAsync()
+    {
+        if (!Active)
+        {
+            outdated = true;
+            return;
+        }
+
+        outdated = false;
+        await loader.LoadAsync();
+    }
+
+    private static string GetSelectedText(List<long> selected)
+    {
+        return selected.Count switch
+        {
+            0 => "No media selected",
+            1 => $"Selected media with ID {selected[0]}",
+            _ => $"{selected.Count} media selected",
+        };
+    }
+
+    private Task Refresh()
+    {
+        return TryAsync("Failed to refresh import section", RefreshAsync);
+    }
+
+    private async Task LoadSection()
+    {
+        if (missing || Disposed)
+            return;
+
+        var version = settingsVersion;
+        var section = await Database.GetUploadSectionAsync(Id);
+
+        if (Disposed)
+            return;
+
+        if (section == null)
+        {
+            missing = true;
+            await OnMissing.InvokeAsync();
+            return;
+        }
+
+        // Another load is done after saving finishes, so no changes from the server are missed
+        await Apply(section, version == settingsVersion && pendingSaves == 0 && !nameChanged);
+        StateHasChanged();
+    }
+
+    private async Task Apply(UploadSectionDTO section, bool applySettings)
+    {
+        isActive = section.Selected;
+
+        if (serverName != section.Name)
+        {
+            serverName = section.Name;
+            await OnNameChanged.InvokeAsync(serverName);
+        }
+
+        // The selection is kept, and also the scroll position as the grid only shows the changes
+        var newItems = section.Media.Select(MediaItem.From).ToList();
+        if (!newItems.SequenceEqual(items))
+        {
+            items = newItems;
+            selection.RemoveMissing(items);
+            UpdateGroupMarkers();
+        }
+
+        if (!applySettings)
+            return;
+
+        // The server removes extra spaces and uses the letter case of an existing collection. That must not happen in
+        // the middle of typing.
+        if (!nameFocused || !string.Equals(name.Trim(), serverName, StringComparison.OrdinalIgnoreCase))
+            name = serverName;
+
+        keepWhenEmpty = section.KeepTarget;
+        removeAfterImport = section.RemoveAfterImport;
+        preventFullImport = section.PreventFullImport;
+        targetFolderId = section.TargetFolderId;
+        await ShowTargetFolder();
+    }
+
+    private void ShowView(SectionView view)
+    {
+        currentView = view;
+
+        if (view == SectionView.Images)
+            imagesOpened = true;
+    }
+
+    // Settings
+
+    private Task<List<string>> SearchNames(string search)
+    {
+        return Database.SearchUploadTargetNamesAsync(search);
+    }
+
+    private void OnNameTyped(string text)
+    {
+        name = text;
+        nameChanged = true;
+        ++settingsVersion;
+        _ = SaveNameAfterDelay();
+    }
+
+    private async Task OnNameLeft()
+    {
+        nameFocused = false;
+
+        if (nameChanged)
+        {
+            await SaveNow();
+        }
+        else if (pendingSaves == 0)
+        {
+            name = serverName;
+        }
+    }
+
+    private async Task SaveNameAfterDelay()
+    {
+        var version = ++nameVersion;
+        await Task.Delay(NameSaveDelay);
+
+        if (version == nameVersion && nameChanged && !Disposed)
+            RunInBackground("Failed to save import section", SaveNow);
+    }
+
+    private async Task SaveNameAfterLeaving()
+    {
+        try
+        {
+            await SaveAsync();
+        }
+        catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.NotFound)
+        {
+            // This was removed because the section was deleted
+        }
+        catch (Exception e)
+        {
+            Dialogs.ShowError("Failed to save import section", e);
+        }
+    }
+
+    private Task SaveSettings()
+    {
+        ++settingsVersion;
+        return SaveNow();
+    }
+
+    /// <summary>
+    ///   Saves all settings, including the name even if it was just typed
+    /// </summary>
+    private async Task SaveNow()
+    {
+        await TryAsync("Failed to save import section", SaveAsync);
+
+        // The server may have changed the name, or if this failed then the shown settings are wrong
+        await Refresh();
+    }
+
+    private async Task SaveAsync()
+    {
+        // Cancels the delayed save
+        ++nameVersion;
+        ++pendingSaves;
+        await saveLock.WaitAsync();
+
+        try
+        {
+            var savedName = name;
+            await Database.SaveUploadSectionAsync(new UploadSectionDTO
+            {
+                Id = Id,
+                Name = savedName.Trim(),
+                KeepTarget = keepWhenEmpty,
+                RemoveAfterImport = removeAfterImport,
+                PreventFullImport = preventFullImport,
+                TargetFolderId = targetFolderId,
+            });
+
+            if (name == savedName)
+                nameChanged = false;
+        }
+        finally
+        {
+            saveLock.Release();
+            --pendingSaves;
+        }
+    }
+
+    private async Task SaveActive()
+    {
+        await TryAsync("Failed to update active import section",
+            () => Database.SetUploadSectionActiveAsync(isActive ? Id : null));
+        await Refresh();
+    }
+
+    private Task ChangeFolder(string path)
+    {
+        folderPath = path;
+        folderChange = SaveFolder(path);
+        return folderChange;
+    }
+
+    private async Task<bool> SaveFolder(string path)
+    {
+        var version = ++folderVersion;
+        ++settingsVersion;
+        ++pendingSaves;
+
+        var success = await TryAsync("Failed to set the target folder", async () =>
+        {
+            try
+            {
+                var folder = await Requests.GetOrNullAsync(() => Database.GetMediaFolderFromPathAsync(path));
+
+                if (version != folderVersion)
+                    return;
+
+                targetFolderId = folder?.Id ?? MediaFolderInfo.RootFolderId;
+                shownFolderId = targetFolderId;
+            }
+            finally
+            {
+                --pendingSaves;
+            }
+
+            await SaveAsync();
+        });
+
+        // The folder that is really used needs to be shown
+        if (!success)
+            shownFolderId = null;
+
+        await Refresh();
+        return success;
+    }
+
+    private async Task ShowTargetFolder()
+    {
+        if (shownFolderId == targetFolderId)
+            return;
+
+        shownFolderId = targetFolderId;
+        var version = ++folderVersion;
+        var path = "/";
+
+        if (targetFolderId != MediaFolderInfo.RootFolderId)
+        {
+            await TryAsync("Failed to resolve import target folder",
+                async () => path = await Database.GetMediaFolderPath(targetFolderId));
+        }
+
+        if (version == folderVersion)
+            folderPath = path;
+    }
+
+    // Actions on the whole section
+
+    private async Task Import()
+    {
+        if (importing)
+            return;
+
+        if (preventFullImport && selection.Count == 0)
+        {
+            Dialogs.ShowNotice("Select at least one image before importing.", "Import prevented");
+            return;
+        }
+
+        importing = true;
+        try
+        {
+            // The user has already been told about the problem. Importing to a wrong folder must not happen.
+            if (!await folderChange)
+                return;
+
+            await SaveAsync();
+
+            var selected = selection.GetInOrder(items);
+            var result = await Database.ImportUploadSectionAsync(Id, selected.Count == 0 ? null : selected);
+            ShowStatus($"Imported {result.ImportedCount} image(s) to collection '{result.CollectionName}'.");
+
+            if (deselectAfterImport)
+                selection.Clear();
+        }
+        catch (Exception e)
+        {
+            // This is shown even if the page has been left
+            ShowStatus($"Import failed: {e.Message}");
+            Dialogs.ShowError("Failed to import section", e);
+        }
+        finally
+        {
+            importing = false;
+        }
+
+        await Refresh();
+    }
+
+    private void ShowStatus(string text)
+    {
+        importStatus = text;
+        _ = ClearStatusAfterDelay();
+    }
+
+    private async Task ClearStatusAfterDelay()
+    {
+        var version = ++statusVersion;
+        await Task.Delay(StatusShownTime);
+
+        if (version != statusVersion || Disposed)
+            return;
+
+        importStatus = null;
+        StateHasChanged();
+    }
+
+    private Task Clone()
+    {
+        return TryAsync("Failed to clone import section", () => Database.CloneUploadSectionAsync(Id));
+    }
+
+    private async Task Delete()
+    {
+        if (items.Count > 0 && await Dialogs.ShowConfirmation("DELETE import section?",
+                $"This import section contains {items.Count} image(s). Delete it and abandon these images?",
+                true) != true)
+        {
+            return;
+        }
+
+        await TryAsync("Failed to delete import section", async () =>
+        {
+            // A save that is still in progress would fail
+            await saveLock.WaitAsync();
+            try
+            {
+                await Database.DeleteUploadSectionAsync(Id);
+                nameChanged = false;
+            }
+            finally
+            {
+                saveLock.Release();
+            }
+        });
+    }
+
+    // Actions on the images
+
+    private void OpenViewer(MediaItem item)
+    {
+        Viewer.Show(item, new ListBrowse(() => items, selection));
+    }
+
+    private Task RemoveSelected()
+    {
+        return ChangeImages("Failed to remove images", async () =>
+        {
+            var selected = selection.GetInOrder(items);
+
+            if (selected.Count > 0)
+                await Database.RemoveMediaFromUploadSectionAsync(Id, selected);
+        });
+    }
+
+    private Task Reverse()
+    {
+        return ChangeImages("Failed to reverse images", async () =>
+        {
+            if (items.Count < 2 || selection.Count == 1)
+                return;
+
+            var order = ListOrderUtils.ReverseItems(items, i => selection.IsSelected(i.Id));
+            await Database.ReorderUploadSectionAsync(Id, order.Select(i => i.Id).ToList());
+        });
+    }
+
+    private async Task HandleDrop(GridDrop drop)
+    {
+        if (drop.SourceTag is not ImportSection source || (drop.IsSameGrid && drop.Copy))
+            return;
+
+        await ChangeImages(drop.IsSameGrid ? "Failed to reorder images" : "Failed to move images", async () =>
+        {
+            var mediaIds = drop.Items.Select(i => i.Id).Where(id => source.items.Any(i => i.Id == id)).ToList();
+            if (mediaIds.Count == 0)
+                return;
+
+            var currentIds = items.Select(i => i.Id).ToList();
+
+            // The images may have changed after the drop if there was an earlier change to wait for
+            var targetIndex = drop.Target == null ? -1 : currentIds.IndexOf(drop.Target.Id);
+            var index = targetIndex < 0
+                ? Math.Min(drop.Index, currentIds.Count)
+                : drop.InsertAfter ? targetIndex + 1 : targetIndex;
+
+            if (drop.IsSameGrid)
+            {
+                await Database.ReorderUploadSectionAsync(Id,
+                    ListOrderUtils.MoveItems(currentIds, mediaIds.Contains, index));
+                return;
+            }
+
+            var newIds = mediaIds.Except(currentIds).ToList();
+            foreach (var mediaId in newIds)
+                await Database.AddMediaToUploadSectionAsync(mediaId, Id, currentIds.Count);
+
+            currentIds.InsertRange(index, newIds);
+            await Database.ReorderUploadSectionAsync(Id, currentIds);
+
+            if (!drop.Copy)
+                await Database.RemoveMediaFromUploadSectionAsync(source.Id, mediaIds);
+        });
+
+        if (!drop.IsSameGrid && !drop.Copy)
+            source.RunInBackground("Failed to refresh import section", source.RefreshAsync);
+    }
+
+    /// <summary>
+    ///   Runs an operation that changes the images on the server, and then shows the result
+    /// </summary>
+    private async Task ChangeImages(string errorTitle, Func<Task> action)
+    {
+        await imagesLock.WaitAsync();
+        try
+        {
+            await TryAsync(errorTitle, action);
+            await Refresh();
+        }
+        finally
+        {
+            imagesLock.Release();
+        }
+    }
+
+    // Similarity groups
+
+    private Task Sort(VisualSimilaritySortMode mode)
+    {
+        return TryAsync("Failed to sort import section", async () =>
+        {
+            var operationId = await BackendAPI.StartImportSectionVisualSimilaritySort(Id, mode);
+
+            // The groups are also shown if the progress dialog is hidden, so its result isn't used
+            _ = OperationDialog.ShowAsync(Dialogs, "Sorting by visual similarity", operationId, true);
+            RunInBackground("Failed to get visual similarity groups", () => LoadGroups(operationId));
+        });
+    }
+
+    private async Task LoadGroups(long operationId)
+    {
+        var version = ++groupsVersion;
+
+        while (true)
+        {
+            var status = await BackendAPI.GetOperationStatus(operationId);
+
+            if (version != groupsVersion || Disposed)
+                return;
+
+            // A lost operation is also an error, in which case the groups may still have been stored
+            if (status.Completed || status.Error)
+                break;
+
+            await Task.Delay(500);
+        }
+
+        var groups = await BackendAPI.GetImportSectionSimilarityGroups(Id);
+
+        if (version != groupsVersion || Disposed)
+            return;
+
+        similarityGroups = groups;
+        UpdateGroupMarkers();
+    }
+
+    private void ClearGroups()
+    {
+        ++groupsVersion;
+        similarityGroups = null;
+        UpdateGroupMarkers();
+    }
+
+    private void UpdateGroupMarkers()
+    {
+        var markers = new Dictionary<long, SimilarityGroupMarker>();
+
+        if (similarityGroups != null && showGroups)
+        {
+            var mediaIds = items.Select(i => i.Id).ToList();
+            var results = SimilarityGroupUtils.GetMarkers(similarityGroups, mediaIds);
+
+            for (var i = 0; i < mediaIds.Count; ++i)
+                markers[mediaIds[i]] = results[i];
+        }
+
+        groupMarkers = markers;
+    }
+
+    // Updates from the server
+
+    private void OnUploadSectionActiveChanged(long? activeId)
+    {
+        _ = InvokeAsync(() =>
+        {
+            isActive = activeId == Section.Id;
+            StateHasChanged();
+        });
+    }
+
+    private void OnUploadSectionUpdated(long id)
+    {
+        if (id == Section.Id)
+            RunInBackground("Failed to refresh import section", RefreshAsync);
+    }
+
+    private void OnUploadSectionsUpdated()
+    {
+        // The list of sections handles removed sections by itself
+        if (OnMissing.HasDelegate)
+            RunInBackground("Failed to refresh import section", RefreshAsync);
+    }
+
+    private void OnMediaVersionsChanged()
+    {
+        if (editImageTags && selection.Count > 0)
+            _ = InvokeAsync(StateHasChanged);
+    }
+}

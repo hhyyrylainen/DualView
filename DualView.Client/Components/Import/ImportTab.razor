@@ -1,0 +1,226 @@
+@using DualView.Client.Components.Import.Sections
+@inherits ImporterTabBase
+
+<div class="import-tab">
+    <div class="side-panel @(sidePanelOpen ? "side-panel-open" : null)">
+        <button type="button" class="btn btn-outline-secondary btn-sm panel-toggle"
+                aria-label="@(sidePanelOpen ? "Hide side panel" : "Show side panel")"
+                aria-expanded="@(sidePanelOpen ? "true" : "false")" @onclick="() => sidePanelOpen = !sidePanelOpen">
+            @(sidePanelOpen ? "<" : ">")
+        </button>
+        @if (sidePanelOpen)
+        {
+            <input class="form-control form-control-sm" type="search" autocomplete="off"
+                   placeholder="Search or create section" aria-label="Search or create section"
+                   @bind="searchText" @bind:event="oninput" @onkeydown="OnSearchKeyDown"/>
+            <div class="recent-names" role="group" aria-label="Recent sections">
+                @foreach (var section in ShownRecentSections)
+                {
+                    <button type="button" class="btn btn-sm recent-name" @key="section.Name"
+                            @onclick="() => ActivateOrCreate(section.Name)">
+                        @section.Name
+                    </button>
+                }
+            </div>
+            <label>
+                <input type="checkbox" class="form-check-input" @bind="targetNewSection"
+                       @bind:after="OnTargetNewSectionChanged"/>
+                Target new section
+            </label>
+            <a class="btn btn-outline-secondary btn-sm" href="upload">Upload media</a>
+        }
+    </div>
+
+    <div class="sections">
+        @if (sections == null)
+        {
+            <p class="sections-message">@(loadFailed ? "Failed to load import sections" : "Loading...")</p>
+        }
+        else if (sections.Count == 0)
+        {
+            <p class="sections-message">There are no import sections</p>
+        }
+        else
+        {
+            @foreach (var section in sections)
+            {
+                <ImportSection @key="section.Id" Section="section" Active="Active"/>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    private readonly LatestLoader sectionLoader;
+    private readonly LatestLoader recentLoader;
+
+    private List<UploadSectionDTO>? sections;
+    private List<RecentImportSectionDTO> recentSections = [];
+    private string searchText = string.Empty;
+    private bool sidePanelOpen = true;
+    private bool targetNewSection;
+    private int targetChanges;
+    private bool loadFailed;
+
+    // Nothing is loaded before this tab is shown for the first time
+    private bool outdated = true;
+
+    public ImportTab()
+    {
+        sectionLoader = new LatestLoader(LoadSections);
+        recentLoader = new LatestLoader(LoadRecentSections);
+    }
+
+    private IEnumerable<RecentImportSectionDTO> ShownRecentSections
+    {
+        get
+        {
+            var search = searchText.Trim();
+            return recentSections.Where(s =>
+                search.Length == 0 || s.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase));
+        }
+    }
+
+    protected override void Subscribe()
+    {
+        SignalR.OnUploadSectionsUpdated += OnUploadSectionsUpdated;
+        SignalR.OnUploadSectionActiveChanged += OnUploadSectionActiveChanged;
+        SignalR.OnUploadSectionUpdated += OnUploadSectionUpdated;
+        SignalR.OnUploadSectionContentsUpdated += OnUploadSectionContentsUpdated;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnUploadSectionsUpdated -= OnUploadSectionsUpdated;
+        SignalR.OnUploadSectionActiveChanged -= OnUploadSectionActiveChanged;
+        SignalR.OnUploadSectionUpdated -= OnUploadSectionUpdated;
+        SignalR.OnUploadSectionContentsUpdated -= OnUploadSectionContentsUpdated;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Active && outdated)
+            await TryAsync("Failed to load import sections", RefreshAsync);
+    }
+
+    protected override async Task RefreshAsync()
+    {
+        // Everything that changed is loaded at once when this is shown again
+        if (!Active)
+        {
+            outdated = true;
+            return;
+        }
+
+        outdated = false;
+        await Task.WhenAll(sectionLoader.LoadAsync(), recentLoader.LoadAsync());
+    }
+
+    private async Task LoadSections()
+    {
+        var changes = targetChanges;
+
+        try
+        {
+            var newSections = await Database.GetUploadSectionsAsync();
+
+            // A new section may have become the active one without a separate notification
+            if (changes == targetChanges && newSections.Any(s => s.Selected))
+                targetNewSection = false;
+
+            // Existing sections keep their state as they only use this for the initial data
+            sections = newSections;
+            loadFailed = false;
+        }
+        catch (Exception)
+        {
+            loadFailed = true;
+            throw;
+        }
+
+        StateHasChanged();
+    }
+
+    private async Task LoadRecentSections()
+    {
+        recentSections = await Database.GetRecentImportSectionsAsync();
+        StateHasChanged();
+    }
+
+    private async Task OnSearchKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+            await ActivateOrCreate(searchText);
+    }
+
+    private async Task ActivateOrCreate(string name)
+    {
+        name = name.Trim();
+        if (name.Length == 0)
+            return;
+
+        await TryAsync("Failed to activate import section", async () =>
+        {
+            var section = await Database.GetOrCreateUploadSectionAsync(name);
+            await Database.SetUploadSectionActiveAsync(section.Id);
+            await RefreshAsync();
+        });
+    }
+
+    private async Task OnTargetNewSectionChanged()
+    {
+        ++targetChanges;
+
+        if (targetNewSection)
+        {
+            await TryAsync("Failed to set upload section active",
+                () => Database.SetUploadSectionActiveAsync(null));
+        }
+
+        ++targetChanges;
+    }
+
+    private void OnUploadSectionsUpdated()
+    {
+        RunInBackground("Failed to load import sections", RefreshAsync);
+    }
+
+    private void OnUploadSectionActiveChanged(long? activeSectionId)
+    {
+        if (activeSectionId == null)
+            return;
+
+        _ = InvokeAsync(() =>
+        {
+            targetNewSection = false;
+            StateHasChanged();
+        });
+    }
+
+    private void OnUploadSectionUpdated(long id)
+    {
+        // The section may have been renamed. The sections otherwise update themselves.
+        RunInBackground("Failed to load import sections", async () =>
+        {
+            if (!Active)
+            {
+                outdated = true;
+                return;
+            }
+
+            await recentLoader.LoadAsync();
+        });
+
+        OnUploadSectionContentsUpdated(id);
+    }
+
+    private void OnUploadSectionContentsUpdated(long id)
+    {
+        RunInBackground("Failed to load import sections", async () =>
+        {
+            // A section that isn't shown yet can't update itself, so its data may already be too old
+            if (Active && sectionLoader.IsLoading)
+                await sectionLoader.LoadAsync();
+        });
+    }
+}

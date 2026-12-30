@@ -1,0 +1,10 @@
+/* Bootstrap only shows its menus with a class its own script adds */
+.menu:popover-open {
+    display: block;
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    max-width: calc(100vw - 8px);
+    max-height: calc(100dvh - 8px);
+    overflow-y: auto;
+}

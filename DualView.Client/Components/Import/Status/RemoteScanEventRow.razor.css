@@ -1,0 +1,50 @@
+.event {
+    padding: 0.4rem 0.6rem;
+    border-bottom: 1px solid var(--bs-border-color);
+}
+
+.event-problem {
+    background-color: rgba(var(--bs-danger-rgb), 0.3);
+}
+
+.event-acknowledged {
+    background-color: rgba(var(--bs-danger-rgb), 0.08);
+}
+
+.event-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.6rem;
+}
+
+.event-problem .event-time {
+    color: inherit !important;
+}
+
+.event-detail {
+    flex: 1 1 12rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.event-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
+
+/* The outline buttons are hard to see on top of the red color */
+.event-actions .btn:not(:hover) {
+    background-color: var(--bs-body-bg);
+    color: var(--bs-body-color);
+}
+
+.event-address {
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+}
+
+.event-problem .event-address {
+    color: inherit !important;
+}

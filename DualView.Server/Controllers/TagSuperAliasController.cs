@@ -1,11 +1,14 @@
+using System.ComponentModel.DataAnnotations;
 using DualView.Shared.Models.DTO;
 using DualView.Shared.Requests;
 using Backend.Services;
+using DualView.Server.Utilities;
 using Microsoft.AspNetCore.Mvc;
 
 namespace DualView.Server.Controllers;
 
 [ApiController]
+[ReportInvalidRequests]
 [Route("api/v1/[controller]")]
 public class TagSuperAliasController : Controller
 {
@@ -36,8 +39,10 @@ public class TagSuperAliasController : Controller
         return Ok();
     }
 
-    [HttpPut("{originalAlias}")]
-    public async Task<IActionResult> Update(string originalAlias, [FromBody] UpdateTagSuperAliasRequest request)
+    // The alias is in the query as it can have slashes
+    [HttpPut]
+    public async Task<IActionResult> Update([Required] [FromQuery] string originalAlias,
+        [FromBody] UpdateTagSuperAliasRequest request)
     {
         var validationError = await ValidateExpansion(request.Alias, request.Expanded);
         if (validationError != null)

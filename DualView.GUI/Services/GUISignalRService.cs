@@ -59,8 +59,7 @@ public class GUISignalRService : SignalRServiceBase, IDisposable
         {
             Logger.LogInformation("Connection re-established (with ID: {ConnectionId})", connectionId);
             OnConnectionStatusChanged?.Invoke(true);
-
-            // Optional: Force a data refresh here if needed
+            NotifyConnectionRestored();
             return Task.CompletedTask;
         };
 

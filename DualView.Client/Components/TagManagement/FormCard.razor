@@ -1,0 +1,53 @@
+@* A titled form. Shows notices when the edited item has been changed or deleted by something else. *@
+
+<section class="form-card" aria-label="@Title">
+    <h2 class="h5 m-0">@Title</h2>
+
+    @if (Missing)
+    {
+        <div class="alert alert-warning m-0 p-2" role="alert">This doesn't exist anymore</div>
+    }
+    else if (HasNewer)
+    {
+        <div class="alert alert-warning m-0 p-2" role="alert">
+            This was changed elsewhere. Saving replaces those changes.
+            <button type="button" class="btn btn-outline-secondary btn-sm ms-2" @onclick="OnUseNewer">
+                Discard mine
+            </button>
+        </div>
+    }
+
+    @if (ChildContent != null)
+    {
+        <fieldset class="form-contents" disabled="@Working">
+            @ChildContent
+        </fieldset>
+    }
+</section>
+
+@code {
+    [Parameter]
+    [EditorRequired]
+    public required string Title { get; set; }
+
+    /// <summary>
+    ///   Set while saving to prevent making changes
+    /// </summary>
+    [Parameter]
+    public bool Working { get; set; }
+
+    [Parameter]
+    public bool Missing { get; set; }
+
+    [Parameter]
+    public bool HasNewer { get; set; }
+
+    /// <summary>
+    ///   Called when the user wants to discard their changes and use the newer data
+    /// </summary>
+    [Parameter]
+    public EventCallback OnUseNewer { get; set; }
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+}

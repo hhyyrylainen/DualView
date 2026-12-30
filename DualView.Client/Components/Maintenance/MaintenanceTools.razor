@@ -1,0 +1,209 @@
+@* Starts maintenance operations on the server, one at a time, and lists what they reported *@
+@using System.Globalization
+@using DualView.Shared.Models
+@inherits LiveComponentBase
+
+<div class="d-flex flex-wrap gap-2">
+    <button type="button" class="btn btn-outline-secondary" disabled="@running" @onclick="StartImageExistCheck">
+        Check Image Files
+    </button>
+    <button type="button" class="btn btn-outline-secondary" disabled="@running" @onclick="DeleteThumbnails">
+        Delete All Thumbnails
+    </button>
+    <button type="button" class="btn btn-outline-secondary" disabled="@running" @onclick="FixOrphanedResources">
+        Fix Orphaned Resources
+    </button>
+    <button type="button" class="btn btn-outline-danger" disabled="@(operationId == null || cancelRequested)"
+            @onclick="Cancel">
+        Cancel
+    </button>
+    <button type="button" class="btn btn-outline-secondary" disabled="@(results.Count < 1)" @onclick="results.Clear">
+        Clear Results
+    </button>
+</div>
+
+<div class="mt-3">
+    <p class="mb-1" role="status">@statusText</p>
+    <progress class="maintenance-progress" max="1" value="@progress.ToString(CultureInfo.InvariantCulture)"
+              aria-label="Progress"></progress>
+</div>
+
+<h2 class="h5 mt-3">Results</h2>
+@if (results.Count < 1)
+{
+    <p class="text-secondary">No results</p>
+}
+else
+{
+    <ul class="list-group" aria-label="Results">
+        @foreach (var result in results)
+        {
+            <li class="list-group-item maintenance-result @(result.IsProblem ? "text-danger" : null)">@result.Text</li>
+        }
+    </ul>
+}
+
+@code {
+    private readonly List<Result> results = [];
+
+    private string statusText = "Idle";
+    private float progress;
+    private bool running;
+    private bool cancelRequested;
+
+    /// <summary>
+    ///   Name of the current operation, starts with a lowercase letter
+    /// </summary>
+    private string operationName = string.Empty;
+
+    /// <summary>
+    ///   Set once the server has started the operation
+    /// </summary>
+    private long? operationId;
+
+    protected override void Subscribe()
+    {
+        SignalR.OnBackgroundOperationStatusUpdate += OnStatusUpdate;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnBackgroundOperationStatusUpdate -= OnStatusUpdate;
+    }
+
+    protected override async Task RefreshAsync()
+    {
+        if (operationId is not { } id)
+            return;
+
+        var update = await BackendAPI.GetOperationStatus(id);
+
+        // The operation may have finished during the request
+        if (operationId != id)
+            return;
+
+        if (update.OperationId == id)
+        {
+            Apply(update);
+        }
+        else
+        {
+            Finish(new Result($"The server doesn't know the result of the {operationName}, it may have been restarted",
+                true), "Interrupted");
+        }
+    }
+
+    private Task StartImageExistCheck()
+    {
+        return Start("image check", "Checking if all images exist...", "Starting image exist check...",
+            "Failed to start check", BackendAPI.StartImageExistCheck);
+    }
+
+    private Task DeleteThumbnails()
+    {
+        return Start("thumbnail deletion", "Deleting thumbnails...", "Starting thumbnail deletion...",
+            "Failed to delete thumbnails", BackendAPI.StartDeleteThumbnails);
+    }
+
+    private Task FixOrphanedResources()
+    {
+        return Start("orphaned resource fix", "Fixing orphaned resources...", "Starting orphaned resource fix...",
+            "Failed to start fix", BackendAPI.StartFixOrphanedResources);
+    }
+
+    private async Task Start(string name, string status, string startText, string errorTitle, Func<Task<long>> start)
+    {
+        if (running)
+            return;
+
+        running = true;
+        cancelRequested = false;
+        operationName = name;
+        statusText = status;
+        progress = 0;
+        results.Add(new Result(startText));
+
+        var started = await TryAsync(errorTitle, async () =>
+        {
+            operationId = await start();
+            results.Add(new Result($"Started {name} operation: {operationId}"));
+        });
+
+        if (!started)
+        {
+            running = false;
+            statusText = errorTitle;
+            return;
+        }
+
+        // This page also follows the operation, so the result of the dialog isn't needed
+        _ = OperationDialog.ShowAsync(Dialogs, "Maintenance", operationId!.Value);
+
+        // A quick operation may have finished before its ID was known here
+        await TryAsync("Failed to get operation status", RefreshAsync);
+    }
+
+    private async Task Cancel()
+    {
+        if (operationId is not { } id)
+            return;
+
+        cancelRequested = true;
+        var success = await TryAsync("Failed to cancel the operation", async () =>
+        {
+            if (!await BackendAPI.CancelOperation(id) && operationId == id)
+                throw new Exception("The server could not cancel the operation");
+        });
+
+        if (!success)
+            cancelRequested = false;
+    }
+
+    private void OnStatusUpdate(OperationStatusUpdate update)
+    {
+        _ = InvokeAsync(() =>
+        {
+            if (Disposed || update.OperationId != operationId)
+                return;
+
+            Apply(update);
+            StateHasChanged();
+        });
+    }
+
+    private void Apply(OperationStatusUpdate update)
+    {
+        progress = update.CompletionFraction;
+
+        if (!update.Completed)
+            return;
+
+        var message = update.Message?.Trim();
+
+        if (update.Error)
+        {
+            Finish(new Result(string.IsNullOrEmpty(message) ?
+                $"The {operationName} failed, the server log has more information" :
+                $"The {operationName} found problems:\n{message}", true), "Finished with problems");
+        }
+        else
+        {
+            // Canceling in the progress dialog looks the same as finishing, so this doesn't claim that everything is
+            // done
+            var text = cancelRequested ? $"The {operationName} was canceled" : $"The {operationName} has ended";
+            Finish(new Result(string.IsNullOrEmpty(message) ? text : $"{text}:\n{message}"),
+                cancelRequested ? "Canceled" : "Idle");
+        }
+    }
+
+    private void Finish(Result result, string status)
+    {
+        results.Add(result);
+        statusText = status;
+        progress = 0;
+        operationId = null;
+        running = false;
+    }
+
+    private sealed record Result(string Text, bool IsProblem = false);
+}

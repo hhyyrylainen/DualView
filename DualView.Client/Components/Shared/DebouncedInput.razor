@@ -1,0 +1,117 @@
+@* A text field that reports changes only after a pause in typing. New values from outside don't replace text that has
+   not been reported yet. *@
+@implements IDisposable
+
+@if (Lines > 1)
+{
+    <textarea class="form-control @CssClass" rows="@Lines" autocomplete="off" value="@text" @oninput="OnInput"
+              @onchange="Flush" @attributes="Attributes"></textarea>
+}
+else
+{
+    <input class="form-control @CssClass" autocomplete="off" value="@text" @oninput="OnInput" @onchange="Flush"
+           @attributes="Attributes"/>
+}
+
+@code {
+    private string text = string.Empty;
+    private string? lastValue;
+    private bool hasUnreportedText;
+    private CancellationTokenSource? delayCancellation;
+
+    [Parameter]
+    public string? Value { get; set; }
+
+    [Parameter]
+    public EventCallback<string> ValueChanged { get; set; }
+
+    /// <summary>
+    ///   How long to wait after the last change
+    /// </summary>
+    [Parameter]
+    public int DelayMilliseconds { get; set; } = 400;
+
+    /// <summary>
+    ///   Reports the last change also when this is removed immediately after typing. Turn off for example for searches,
+    ///   which are meaningless on the next page.
+    /// </summary>
+    [Parameter]
+    public bool ReportWhenRemoved { get; set; } = true;
+
+    /// <summary>
+    ///   More than one makes this a multiline text field
+    /// </summary>
+    [Parameter]
+    public int Lines { get; set; } = 1;
+
+    [Parameter]
+    public string? CssClass { get; set; }
+
+    /// <summary>
+    ///   Any other attributes for the input, for example id, placeholder and aria-label
+    /// </summary>
+    [Parameter(CaptureUnmatchedValues = true)]
+    public Dictionary<string, object>? Attributes { get; set; }
+
+    /// <summary>
+    ///   Reports the current text immediately if it has not been reported yet
+    /// </summary>
+    public async Task Flush()
+    {
+        CancelDelay();
+
+        if (!hasUnreportedText)
+            return;
+
+        hasUnreportedText = false;
+        lastValue = text;
+        await ValueChanged.InvokeAsync(text);
+    }
+
+    public void Dispose()
+    {
+        CancelDelay();
+
+        if (hasUnreportedText && ReportWhenRemoved)
+        {
+            hasUnreportedText = false;
+            _ = ValueChanged.InvokeAsync(text);
+        }
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (hasUnreportedText || Value == lastValue)
+            return;
+
+        lastValue = Value;
+        text = Value ?? string.Empty;
+    }
+
+    private async Task OnInput(ChangeEventArgs e)
+    {
+        text = e.Value as string ?? string.Empty;
+        hasUnreportedText = true;
+
+        CancelDelay();
+        delayCancellation = new CancellationTokenSource();
+
+        try
+        {
+            await Task.Delay(DelayMilliseconds, delayCancellation.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        await Flush();
+    }
+
+    private void CancelDelay()
+    {
+        delayCancellation?.Cancel();
+        delayCancellation?.Dispose();
+        delayCancellation = null;
+    }
+}

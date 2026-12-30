@@ -1,0 +1,60 @@
+@* Fields for creating and editing a tag *@
+
+<FormRow Label="Name:" InputId="@GetId("name")">
+    <input id="@GetId("name")" class="form-control form-control-sm" autocomplete="off" value="@Value.Name"
+           @oninput="e => Change(Value with { Name = GetText(e) })"/>
+</FormRow>
+<FormRow Label="Category:" InputId="@GetId("category")">
+    <select id="@GetId("category")" class="form-select form-select-sm" value="@Value.Category"
+            @onchange="ChangeCategory">
+        @foreach (var category in Enum.GetValues<TagCategory>())
+        {
+            <option value="@category">@category</option>
+        }
+    </select>
+</FormRow>
+<FormRow Label="Description:" InputId="@GetId("description")">
+    <textarea id="@GetId("description")" class="form-control form-control-sm" rows="2" value="@Value.Description"
+              @oninput="e => Change(Value with { Description = GetText(e) })"></textarea>
+</FormRow>
+<FormRow Label="Aliases:" InputId="@GetId("aliases")">
+    <textarea id="@GetId("aliases")" class="form-control form-control-sm" rows="3" placeholder="One per line"
+              value="@Value.Aliases" @oninput="e => Change(Value with { Aliases = GetText(e) })"></textarea>
+</FormRow>
+<FormRow Label="Implies:" InputId="@GetId("implies")">
+    <textarea id="@GetId("implies")" class="form-control form-control-sm" rows="3" placeholder="One per line"
+              value="@Value.Implies" @oninput="e => Change(Value with { Implies = GetText(e) })"></textarea>
+</FormRow>
+
+@code {
+    private readonly string idStart = $"tag-{Guid.NewGuid():N}";
+
+    [Parameter]
+    [EditorRequired]
+    public required TagFormData Value { get; set; }
+
+    [Parameter]
+    public EventCallback<TagFormData> ValueChanged { get; set; }
+
+    private static string GetText(ChangeEventArgs e)
+    {
+        return e.Value as string ?? string.Empty;
+    }
+
+    private string GetId(string field)
+    {
+        return $"{idStart}-{field}";
+    }
+
+    private Task ChangeCategory(ChangeEventArgs e)
+    {
+        return Enum.TryParse<TagCategory>(e.Value as string, out var category)
+            ? Change(Value with { Category = category })
+            : Task.CompletedTask;
+    }
+
+    private Task Change(TagFormData newValue)
+    {
+        return ValueChanged.InvokeAsync(newValue);
+    }
+}

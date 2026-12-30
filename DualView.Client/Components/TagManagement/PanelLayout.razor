@@ -1,0 +1,79 @@
+@* Search and a list of links on the left, and forms on the right (or below in a narrow window) *@
+
+<div class="panel">
+    <div class="panel-list">
+        <label class="fw-bold" for="@searchId">@SearchLabel</label>
+        <DebouncedInput id="@searchId" type="search" CssClass="form-control-sm" DelayMilliseconds="300"
+                        placeholder="@Placeholder" Value="@(Location.Search ?? string.Empty)"
+                        ValueChanged="s => OnLocationChanged.InvokeAsync(Location with { Search = s })"/>
+
+        <nav class="panel-items" aria-label="@ListLabel">
+            @if (Items == null)
+            {
+                <LoadingSpinner/>
+            }
+            else
+            {
+                @foreach (var (key, name) in Items)
+                {
+                    <a @key="key" class="panel-item @(key == Location.Selected ? "panel-item-selected" : null)"
+                       href="@GetUrl(Location with { Selected = key })"
+                       aria-current="@(key == Location.Selected ? "true" : null)">
+                        @name
+                    </a>
+                }
+
+                @if (Items.Count == 0)
+                {
+                    <p class="p-2 m-0 text-secondary">@EmptyText</p>
+                }
+            }
+        </nav>
+    </div>
+
+    <div class="panel-forms">
+        @ChildContent
+    </div>
+</div>
+
+@code {
+    private readonly string searchId = $"search-{Guid.NewGuid():N}";
+
+    [Parameter]
+    [EditorRequired]
+    public required PanelLocation Location { get; set; }
+
+    [Parameter]
+    public EventCallback<PanelLocation> OnLocationChanged { get; set; }
+
+    /// <summary>
+    ///   Gets the page address for a location
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public required Func<PanelLocation, string> GetUrl { get; set; }
+
+    /// <summary>
+    ///   The found items, or null if not loaded yet
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public required IReadOnlyList<(string Key, string Name)>? Items { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required string SearchLabel { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required string ListLabel { get; set; }
+
+    [Parameter]
+    public string? Placeholder { get; set; }
+
+    [Parameter]
+    public string EmptyText { get; set; } = "Nothing found";
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+}

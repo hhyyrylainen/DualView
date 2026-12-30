@@ -25,6 +25,7 @@ public sealed class RemoteGalleryMediaService : IRemoteGalleryMediaService
     private readonly ICurlDownloadService curlDownloadService;
     private readonly HttpClient httpClient;
     private readonly AsyncKeyedLocker<string> spriteSheetLocks = new();
+    private readonly AsyncKeyedLocker<(long ItemId, bool Thumbnail)> itemLocks = new();
 
     public RemoteGalleryMediaService(ILogger<RemoteGalleryMediaService> logger,
         IServiceScopeFactory serviceScopeFactory, IDataFolderService dataFolderService,
@@ -61,6 +62,9 @@ public sealed class RemoteGalleryMediaService : IRemoteGalleryMediaService
 
     private async Task<string> DownloadAsync(long itemId, bool thumbnail, CancellationToken cancellationToken)
     {
+        // The scanner and clients can request the same file at the same time. The others then use the finished file.
+        using var itemLock = await itemLocks.LockAsync((itemId, thumbnail), cancellationToken);
+
         using var scope = serviceScopeFactory.CreateScope();
         var database = scope.ServiceProvider.GetRequiredService<IDatabaseService>();
         var mediaProcessingService = scope.ServiceProvider.GetRequiredService<IMediaProcessingService>();

@@ -1,0 +1,152 @@
+@* Setting the password that is needed for using the server from other devices. The current one is never available here,
+   as the server only stores its hash. *@
+@using DualView.Shared.Requests
+@inherits LiveComponentBase
+@inject LoginService LoginService
+@inject LoginState LoginState
+
+@if (LoginState.Status is { } status)
+{
+    <p>
+        @if (status.PasswordSet)
+        {
+            <span>A login password is set. Other devices can use this server by logging in with it.</span>
+        }
+        else
+        {
+            <span>No login password is set. This server can only be used on the computer it is running on.</span>
+        }
+    </p>
+
+    @if (status.CanChangePassword)
+    {
+        <form @onsubmit="SetPassword">
+            <div class="mb-3">
+                <label for="new-password" class="form-label">New password</label>
+                <input id="new-password" type="password" class="form-control" autocomplete="new-password"
+                       maxlength="@MaximumLength" aria-describedby="new-password-help" @bind="password"
+                       @bind:event="oninput"/>
+                <div id="new-password-help" class="form-text">
+                    At least @SetWebPasswordRequest.MinimumPasswordLength characters. Changing the password logs out all
+                    other devices.
+                </div>
+            </div>
+            <div class="mb-3">
+                <label for="repeat-password" class="form-label">Repeat the password</label>
+                <input id="repeat-password" type="password" class="form-control" autocomplete="new-password"
+                       maxlength="@MaximumLength" @bind="repeatedPassword" @bind:event="oninput"/>
+            </div>
+
+            <p class="text-danger" role="alert">@problem</p>
+            <p class="text-success" role="status">@result</p>
+
+            <div class="d-flex flex-wrap gap-2">
+                <button type="submit" class="btn btn-primary" disabled="@working">
+                    @(status.PasswordSet ? "Change password" : "Set password")
+                </button>
+                @if (status.PasswordSet)
+                {
+                    <button type="button" class="btn btn-outline-danger" disabled="@working" @onclick="RemovePassword">
+                        Remove password
+                    </button>
+                }
+            </div>
+        </form>
+
+        <p class="form-text mt-3">
+            Setting a password doesn't make the server available to other devices by itself. The address the server
+            listens on is in server-config.yaml. Use HTTPS when other devices can connect.
+        </p>
+    }
+    else
+    {
+        <p>The password can only be changed on the computer running the server.</p>
+    }
+}
+
+@code {
+    private const int MaximumLength = 500;
+
+    private string password = string.Empty;
+    private string repeatedPassword = string.Empty;
+    private string? problem;
+    private string? result;
+    private bool working;
+
+    protected override void Subscribe()
+    {
+        LoginState.OnChanged += OnLoginChanged;
+    }
+
+    protected override void Unsubscribe()
+    {
+        LoginState.OnChanged -= OnLoginChanged;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        // The password may have been changed in another tab, and there are no live updates about that
+        await TryAsync("Failed to get login status", RefreshAsync);
+    }
+
+    protected override Task RefreshAsync()
+    {
+        return LoginService.RefreshStatusAsync();
+    }
+
+    private async Task SetPassword()
+    {
+        result = null;
+        problem = null;
+
+        if (password.Length < SetWebPasswordRequest.MinimumPasswordLength)
+        {
+            problem = $"The password needs to have at least {SetWebPasswordRequest.MinimumPasswordLength} characters";
+        }
+        else if (password != repeatedPassword)
+        {
+            problem = "The passwords are not the same";
+        }
+        else
+        {
+            await Run("Failed to set password", () => LoginService.SetPasswordAsync(password), "Password saved");
+        }
+    }
+
+    private async Task RemovePassword()
+    {
+        result = null;
+        problem = null;
+
+        if (await Dialogs.ShowConfirmation("Remove password?",
+                "Remove the login password? This logs out all other devices, and they can't use this server " +
+                "until a new password is set.") != true)
+        {
+            return;
+        }
+
+        await Run("Failed to remove password", LoginService.RemovePasswordAsync, "Password removed");
+    }
+
+    private async Task Run(string errorTitle, Func<Task> action, string successText)
+    {
+        if (working)
+            return;
+
+        working = true;
+
+        if (await TryAsync(errorTitle, action))
+        {
+            password = string.Empty;
+            repeatedPassword = string.Empty;
+            result = successText;
+        }
+
+        working = false;
+    }
+
+    private void OnLoginChanged()
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
+}

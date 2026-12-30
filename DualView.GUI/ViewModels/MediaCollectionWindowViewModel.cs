@@ -257,7 +257,11 @@ public sealed class MediaCollectionWindowViewModel : ViewModelBase, IDisposable
 
     public bool CanNavigateBackwards => !IsVisualSimilarityMode && CurrentPage > 1;
     public bool CanNavigateForwards => !IsVisualSimilarityMode && CurrentPage < TotalPages;
-    public bool CanReorderItems => !IsVisualSimilarityMode;
+
+    /// <summary>
+    ///   Moving items in search results would also move the images that aren't shown
+    /// </summary>
+    public bool CanReorderItems => !IsVisualSimilarityMode && string.IsNullOrWhiteSpace(SearchText);
 
     public bool HasUnsavedOrderChanges
     {
@@ -320,13 +324,8 @@ public sealed class MediaCollectionWindowViewModel : ViewModelBase, IDisposable
             return;
 
         var targetIndex = CollectionItems.IndexOf(target) + (insertAfter ? 1 : 0);
-        targetIndex -= CollectionItems.Take(targetIndex).Count(movedItems.Contains);
-        foreach (var item in movedItems)
-            CollectionItems.Remove(item);
-
-        targetIndex = Math.Clamp(targetIndex, 0, CollectionItems.Count);
-        for (var index = 0; index < movedItems.Count; ++index)
-            CollectionItems.Insert(targetIndex + index, movedItems[index]);
+        ListOrderUtils.ApplyOrder(CollectionItems,
+            ListOrderUtils.MoveItems(CollectionItems, movedItems.Contains, targetIndex));
 
         HasUnsavedOrderChanges = true;
     }

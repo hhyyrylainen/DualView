@@ -11,6 +11,7 @@ using DualView.GUI.Services;
 using DualView.Shared.Models.DTO;
 using DualView.Shared.Models.Enums;
 using DualView.Shared.Services;
+using DualView.Shared.Utils;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -524,36 +525,17 @@ public sealed class ImportSectionViewModel : ViewModelBase, IDisposable
         if (databaseService == null || Media.Count < 2)
             return;
 
-        var selectedItems = Media.Where(item => item.Selected).ToList();
-        if (selectedItems.Count == 1)
+        if (SelectedCount == 1)
             return;
 
-        var desiredOrder = Media.ToList();
-        if (selectedItems.Count == 0)
-        {
-            desiredOrder.Reverse();
-        }
-        else
-        {
-            var selectedIndices = Media
-                .Select((item, index) => item.Selected ? index : -1)
-                .Where(index => index >= 0)
-                .ToList();
-            for (var index = 0; index < selectedIndices.Count; ++index)
-                desiredOrder[selectedIndices[index]] = selectedItems[selectedItems.Count - 1 - index];
-        }
+        var desiredOrder = ListOrderUtils.ReverseItems(Media, item => item.Selected);
 
         try
         {
             await databaseService.ReorderUploadSectionAsync(id,
                 desiredOrder.Select(item => ((ServerMediaSource)item.MediaToShow!).ServerId).ToList());
 
-            for (var index = 0; index < desiredOrder.Count; ++index)
-            {
-                var currentIndex = Media.IndexOf(desiredOrder[index]);
-                if (currentIndex != index)
-                    Media.Move(currentIndex, index);
-            }
+            ListOrderUtils.ApplyOrder(Media, desiredOrder);
 
             UpdateSimilarityGroupMarkers();
         }
@@ -623,16 +605,11 @@ public sealed class ImportSectionViewModel : ViewModelBase, IDisposable
             var currentIds = Media
                 .Select(media => ((ServerMediaSource)media.MediaToShow!).ServerId)
                 .ToList();
-            var movedIds = currentIds.Where(mediaIds.Contains).ToList();
-            var originalIndex = Math.Clamp(index, 0, currentIds.Count);
-            index -= currentIds.Take(originalIndex).Count(mediaIds.Contains);
-            currentIds.RemoveAll(mediaIds.Contains);
-            index = Math.Clamp(index, 0, currentIds.Count);
-            currentIds.InsertRange(index, movedIds);
 
             try
             {
-                await databaseService.ReorderUploadSectionAsync(id, currentIds);
+                await databaseService.ReorderUploadSectionAsync(id,
+                    ListOrderUtils.MoveItems(currentIds, mediaIds.Contains, index));
                 await RefreshContentsAsync();
             }
             catch (Exception ex)
@@ -927,7 +904,7 @@ public sealed class ImportSectionViewModel : ViewModelBase, IDisposable
                     return;
 
                 similarityGroups = groups;
-                SimilarityGroupsText = groups != null ? FormatSimilarityGroupsSummary(groups) : null;
+                SimilarityGroupsText = groups != null ? SimilarityGroupUtils.FormatSummary(groups) : null;
                 OnPropertyChanged(nameof(HasSimilarityGroups));
                 UpdateSimilarityGroupMarkers();
             });
@@ -973,63 +950,12 @@ public sealed class ImportSectionViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        var groupOfMedia = new Dictionary<long, int>();
-        for (var groupIndex = 0; groupIndex < similarityGroups.Groups.Count; ++groupIndex)
-        {
-            foreach (var mediaId in similarityGroups.Groups[groupIndex].MediaIds)
-                groupOfMedia[mediaId] = groupIndex;
-        }
-
+        var markers = SimilarityGroupUtils.GetMarkers(similarityGroups, Media.Select(GetMediaId).ToList());
         for (var index = 0; index < Media.Count; ++index)
         {
-            var viewer = Media[index];
-            var group = groupOfMedia.GetValueOrDefault(GetMediaId(viewer), -1);
-
-            // Items not part of any group (for example added after sorting) are separated from everything
-            var isLast = index == Media.Count - 1;
-            var groupEnds = !isLast && (group < 0 ||
-                group != groupOfMedia.GetValueOrDefault(GetMediaId(Media[index + 1]), -1));
-
-            viewer.IsGroupEnd = groupEnds;
-            viewer.GroupInfo = group >= 0
-                ? FormatSimilarityGroupInfo(similarityGroups, group)
-                : "Not part of any similarity group";
+            Media[index].IsGroupEnd = markers[index].IsGroupEnd;
+            Media[index].GroupInfo = markers[index].GroupInfo;
         }
-    }
-
-    private static string FormatSimilarityGroupsSummary(VisualSimilarityGroupsDTO groups)
-    {
-        var sizes = groups.Groups
-            .GroupBy(g => g.MediaIds.Count)
-            .OrderByDescending(g => g.Key)
-            .Select(g => $"{g.Key}×{g.Count()}");
-
-        return $"Similarity groups ({groups.Mode}): {groups.Groups.Count} groups, sizes {string.Join(", ", sizes)}, " +
-            $"median score {groups.MedianScore:0.#####}";
-    }
-
-    private static string FormatSimilarityGroupInfo(VisualSimilarityGroupsDTO groups, int groupIndex)
-    {
-        var group = groups.Groups[groupIndex];
-        var lines = new List<string>
-        {
-            $"Group {groupIndex + 1} of {groups.Groups.Count}: {group.MediaIds.Count} image(s)",
-        };
-
-        if (group.BiggestLinkScore != null)
-            lines.Add($"Biggest link score: {group.BiggestLinkScore:0.#####}");
-
-        if (group.RejectedCandidateScore != null)
-        {
-            lines.Add(group.MediaIds.Count == 1
-                ? $"Ungrouped, closest other ungrouped image: {group.RejectedCandidateScore:0.#####} > " +
-                $"group start threshold {group.RejectedCandidateThreshold:0.#####}"
-                : $"Stopped by next candidate: {group.RejectedCandidateScore:0.#####} > threshold " +
-                $"{group.RejectedCandidateThreshold:0.#####}");
-        }
-
-        lines.Add($"Median score: {groups.MedianScore:0.#####}");
-        return string.Join(Environment.NewLine, lines);
     }
 
     private MediaViewerViewModel CreateMediaViewer(MediaFileDTO media)

@@ -1,6 +1,5 @@
-using DualView.Server.ClientStubs;
 using DualView.Server.Components;
-using DualView.Server.Middleware;
+using DualView.Server.Security;
 using DualView.Server.Services;
 using DualView.Shared.Models.Enums;
 using DualView.Shared.Services;
@@ -8,6 +7,8 @@ using Backend.Database;
 using Backend.Plugins;
 using Backend.Services;
 using ImageMagick;
+using Microsoft.AspNetCore.Mvc.Formatters;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using NLog;
@@ -118,13 +119,14 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 
 builder.Services.AddRazorComponents().AddInteractiveWebAssemblyComponents();
 
-builder.Services.AddControllers();
+// Without this null is sent as an empty response, which clients can't read as JSON
+builder.Services.AddControllers(options => options.OutputFormatters.RemoveType<HttpNoContentOutputFormatter>());
 
 builder.Services.AddHttpClient();
 builder.Services.AddScoped<ILegacyDatabaseImporter, LegacyDatabaseImporter>();
 builder.Services.AddScoped<IAutoTaggingService, AutoTaggingService>();
 
-builder.Services.AddSignalR();
+builder.Services.AddSignalR(options => options.AddFilter<RevokedLoginHubFilter>());
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IGUILauncher, GUILauncher>();
 builder.Services.AddSingleton<ClientViewActivationService>();
@@ -166,11 +168,7 @@ builder.Services.AddSingleton<IMissingTagService, MissingTagService>();
 builder.Services.AddScoped<BrowserPluginWebSocketHandler>();
 builder.Services.AddSingleton<IPluginRegistry, PluginRegistry>();
 
-// Prerendering compatibility
-builder.Services.AddScoped<IClientDatabaseService, DatabaseService>();
-builder.Services.AddScoped<ISignalRService, StubSignalRService>();
-
-// TODO: backend Http API to self (or maybe just a dummy that throws if something is used?)
+builder.Services.AddWebLogin(dataFolderService);
 
 var app = builder.Build();
 
@@ -194,16 +192,22 @@ else
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 // app.UseHttpsRedirection();
 
+app.UsePlainAPIErrors();
+
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseRateLimiter();
+
 app.UseAntiforgery();
 
 app.UseWebSockets();
 
-app.UseMiddleware<LocalhostOrBearerTokenMiddleware>();
-
-app.MapStaticAssets();
+// Everything needs access by default. The Blazor page and assets can be sent to anyone as they don't contain any data.
+app.MapStaticAssets().AllowAnonymous();
 app.MapRazorComponents<App>()
     .AddInteractiveWebAssemblyRenderMode()
-    .AddAdditionalAssemblies(typeof(DualView.Client._Imports).Assembly);
+    .AddAdditionalAssemblies(typeof(DualView.Client._Imports).Assembly)
+    .AllowAnonymous();
 
 app.MapControllers();
 
@@ -223,11 +227,14 @@ app.Map("/api/{apiVersion}/browser-plugin", async context =>
             capturedHeaders[header.Key] = header.Value.ToString();
     }
 
+    using var revokedCancellation = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted,
+        context.RequestServices.GetRequiredService<IWebLoginService>().GetRevokedToken(context.User));
+
     var impersonationHeaders = new BrowserImpersonationHeaders(capturedHeaders);
     var socket = await context.WebSockets.AcceptWebSocketAsync();
     var handler = context.RequestServices.GetRequiredService<BrowserPluginWebSocketHandler>();
     await handler.HandleAsync(socket, context.Request.RouteValues["apiVersion"]?.ToString() ?? string.Empty,
-        impersonationHeaders, context.RequestAborted);
+        impersonationHeaders, revokedCancellation.Token);
 });
 
 app.MapHub<DataHub>("/hubs/runner");

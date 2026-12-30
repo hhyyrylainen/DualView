@@ -1,0 +1,35 @@
+.folder-picker {
+    height: 100%;
+    min-height: 15rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.picker-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.picker-bar ::deep .form-control {
+    flex: 1 1 8rem;
+    width: auto;
+}
+
+.picker-folders {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius);
+}
+
+.picker-message {
+    position: absolute;
+    top: 1.5rem;
+    width: 100%;
+    margin: 0;
+    text-align: center;
+}

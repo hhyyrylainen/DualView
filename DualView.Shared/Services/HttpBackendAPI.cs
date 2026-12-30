@@ -4,6 +4,7 @@ using DualView.Shared.Models.Enums;
 using DualView.Shared.Requests;
 using DualView.Shared.Responses;
 using DualView.Shared.Utils;
+using static DualView.Shared.Utils.HttpResponseUtils;
 
 namespace DualView.Shared.Services;
 
@@ -19,7 +20,7 @@ public class HttpBackendAPI : IBackendAPI
     public async Task<string> RegenerateBrowserPluginAccessKey()
     {
         var response = await HttpClient.PostAsync("api/v1/settings/regenerateBrowserPluginAccessKey", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         var accessKey = (await response.Content.ReadAsStringAsync()).Trim();
         return string.IsNullOrEmpty(accessKey)
             ? throw new InvalidOperationException("The server returned an empty browser plugin access key")
@@ -47,7 +48,7 @@ public class HttpBackendAPI : IBackendAPI
                 { new StreamContent(data), "file", fileName }
             });
 
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         var content = await response.Content.ReadFromJsonAsync<MediaFileDTO>() ??
                       throw new Exception("Failed to deserialize response");
         return content;
@@ -56,9 +57,19 @@ public class HttpBackendAPI : IBackendAPI
     public async Task<MediaFileDTO> RedetectMediaType(long mediaId)
     {
         using var response = await HttpClient.PostAsync($"api/v1/media/{mediaId}/redetectType", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return await response.Content.ReadFromJsonAsync<MediaFileDTO>() ??
                throw new Exception("Failed to deserialize response");
+    }
+
+    public async Task<MediaPreview> PreviewMediaChanges(MediaFileDTO changedMedia,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await HttpClient.PostAsJsonAsync($"api/v1/media/{changedMedia.Id}/previewChanges",
+            changedMedia, cancellationToken);
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response, cancellationToken);
+        return new MediaPreview(await response.Content.ReadAsByteArrayAsync(cancellationToken),
+            response.Content.Headers.ContentType?.MediaType);
     }
 
     public async Task<OperationStatusUpdate> GetOperationStatus(long operationId)
@@ -91,7 +102,7 @@ public class HttpBackendAPI : IBackendAPI
     public async Task ClearCurrentMissingTagDetections()
     {
         var response = await HttpClient.PostAsync("api/v1/missingTag/clearCurrent", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task QuickCreateMissingTag(string tag, QuickTagType type)
@@ -102,7 +113,7 @@ public class HttpBackendAPI : IBackendAPI
                 Tag = tag,
                 Type = type,
             });
-        await HttpResponseUtils.EnsureSuccessStatusCodeWithDescriptionAsync(response);
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<IReadOnlyList<RemoteScanEventDTO>> GetRemoteScanEvents()
@@ -114,7 +125,7 @@ public class HttpBackendAPI : IBackendAPI
     public async Task ClearRemoteScanEvents()
     {
         var response = await HttpClient.PostAsync("api/v1/remoteScan/events/clear", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task AcknowledgeRemoteScanEvents(string? mainUrl, string? referrerUrl)
@@ -125,45 +136,45 @@ public class HttpBackendAPI : IBackendAPI
                 MainUrl = mainUrl,
                 ReferrerUrl = referrerUrl,
             });
-        await HttpResponseUtils.EnsureSuccessStatusCodeWithDescriptionAsync(response);
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<bool> SkipCurrentRemoteDownloadRetries()
     {
         using var response = await HttpClient.PostAsync("api/v1/remoteScan/download/skipCurrent", null);
-        await HttpResponseUtils.EnsureSuccessStatusCodeWithDescriptionAsync(response);
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return await response.Content.ReadFromJsonAsync<bool>();
     }
 
     public async Task PauseScannedCollectionAsync(long id)
     {
         using var response = await HttpClient.PostAsync($"api/v1/scannedCollection/{id}/pause", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task ResumeScannedCollectionAsync(long id, bool skipCurrent = false)
     {
         using var response = await HttpClient.PostAsync($"api/v1/scannedCollection/{id}/resume?skipCurrent={skipCurrent}", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task DeleteScannedCollectionAsync(long id)
     {
         using var response = await HttpClient.DeleteAsync($"api/v1/scannedCollection/{id}");
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task AcceptScannedCollectionAsync(long id, string name, List<long> mediaIds)
     {
         using var response = await HttpClient.PostAsJsonAsync($"api/v1/scannedCollection/{id}/accept",
             new AcceptScannedCollectionRequest { Name = name, MediaIds = mediaIds });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<long> StartCollectionVisualSimilaritySort(long collectionId)
     {
         var response = await HttpClient.PostAsync($"api/v1/collection/{collectionId}/sortByVisualSimilarity", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return await response.Content.ReadFromJsonAsync<long>();
     }
 
@@ -171,7 +182,7 @@ public class HttpBackendAPI : IBackendAPI
     {
         var response = await HttpClient.PostAsJsonAsync(
             $"api/v1/collection/{collectionId}/findMostSimilar", selectedImageIds);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return await response.Content.ReadFromJsonAsync<long>();
     }
 
@@ -180,7 +191,7 @@ public class HttpBackendAPI : IBackendAPI
     {
         var response = await HttpClient.PostAsync(
             $"api/v1/uploadSection/{sectionId}/sortByVisualSimilarity?mode={mode}", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return await response.Content.ReadFromJsonAsync<long>();
     }
 
@@ -200,28 +211,28 @@ public class HttpBackendAPI : IBackendAPI
     public async Task<long> StartImageExistCheck()
     {
         var response = await HttpClient.PostAsync("api/v1/maintenance/checkFiles", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return await response.Content.ReadFromJsonAsync<long>();
     }
 
     public async Task<long> StartDeleteThumbnails()
     {
         var response = await HttpClient.PostAsync("api/v1/maintenance/deleteThumbnails", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return await response.Content.ReadFromJsonAsync<long>();
     }
 
     public async Task<long> StartPurgeIncorrectlyDeleted()
     {
         var response = await HttpClient.PostAsync("api/v1/maintenance/purgeIncorrectlyDeleted", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return await response.Content.ReadFromJsonAsync<long>();
     }
 
     public async Task<long> StartFixOrphanedResources()
     {
         var response = await HttpClient.PostAsync("api/v1/maintenance/fixOrphaned", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return await response.Content.ReadFromJsonAsync<long>();
     }
 
@@ -229,7 +240,7 @@ public class HttpBackendAPI : IBackendAPI
         CancellationToken cancellationToken = default)
     {
         using var response = await HttpClient.PostAsJsonAsync("api/v1/AutoTagging/submit", request, cancellationToken);
-        await HttpResponseUtils.EnsureSuccessStatusCodeWithDescriptionAsync(response);
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return await response.Content.ReadFromJsonAsync<AutoTagJobSubmissionResponse>(cancellationToken) ??
                throw new InvalidOperationException("Failed to deserialize automatic tagging submission response");
     }
@@ -239,7 +250,7 @@ public class HttpBackendAPI : IBackendAPI
     {
         using var response =
             await HttpClient.GetAsync($"api/v1/AutoTagging/jobs/{Uri.EscapeDataString(jobId)}", cancellationToken);
-        await HttpResponseUtils.EnsureSuccessStatusCodeWithDescriptionAsync(response);
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return await response.Content.ReadFromJsonAsync<AutoTagJobStatusResponse>(cancellationToken) ??
                throw new InvalidOperationException("Failed to deserialize automatic tagging status response");
     }
@@ -258,7 +269,7 @@ public class HttpBackendAPI : IBackendAPI
     content.Add(new StreamContent(data), "file", fileName);
 
     var response = await HttpClient.PostAsync("api/v1/ModelImport/local", content);
-    response.EnsureSuccessStatusCode();
+    await EnsureSuccessStatusCodeWithDescriptionAsync(response);
 
     var id = await response.Content.ReadFromJsonAsync<long?>();
     if (id == null)

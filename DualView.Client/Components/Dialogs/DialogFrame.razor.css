@@ -1,0 +1,70 @@
+.app-dialog {
+    width: min(32rem, calc(100vw - 1rem));
+    max-height: calc(100dvh - 1rem);
+    padding: 0;
+    overflow: hidden;
+    color: var(--bs-body-color);
+    background-color: var(--bs-body-bg);
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius);
+    box-shadow: var(--bs-box-shadow);
+}
+
+.app-dialog-large {
+    width: min(64rem, calc(100vw - 1rem));
+}
+
+.app-dialog::backdrop {
+    background-color: rgba(0, 0, 0, 0.5);
+}
+
+.app-dialog-content {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - 1rem - 2px);
+}
+
+.app-dialog-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.6rem 1rem;
+    border-bottom: 1px solid var(--bs-border-color);
+}
+
+.app-dialog-title {
+    margin: 0;
+    font-size: 1.1rem;
+    overflow-wrap: anywhere;
+}
+
+.app-dialog-body {
+    min-height: 0;
+    padding: 1rem;
+    overflow: auto;
+}
+
+.app-dialog-full {
+    width: 100vw;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    border: none;
+    border-radius: 0;
+}
+
+.app-dialog-full .app-dialog-content {
+    height: 100%;
+    max-height: none;
+}
+
+.app-dialog-full .app-dialog-header {
+    padding: 0.3rem 0.6rem;
+}
+
+.app-dialog-full .app-dialog-body {
+    flex: 1;
+    padding: 0;
+    overflow: hidden;
+}

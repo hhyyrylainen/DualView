@@ -1,0 +1,42 @@
+@* A box from a point to the mouse cursor. For the overlay of MediaView. *@
+@implements IAsyncDisposable
+@inject ScriptLoader Scripts
+
+<g @ref="box">
+    <rect class="box-line" x="@X" y="@Y"/>
+    <rect class="box-dashes" x="@X" y="@Y"/>
+</g>
+
+@code {
+    private ElementReference box;
+    private ScriptModule? module;
+    private ScriptModule? controller;
+
+    [Parameter]
+    public int X { get; set; }
+
+    [Parameter]
+    public int Y { get; set; }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (controller != null)
+        {
+            await controller.InvokeVoidAsync("dispose");
+            await controller.DisposeAsync();
+        }
+
+        if (module != null)
+            await module.DisposeAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        module = Scripts.Get("./Components/Editing/CropSelectionBox.razor.js");
+        controller = module.GetObject("followMouse", box, X, Y);
+        await controller.InvokeVoidAsync("start");
+    }
+}

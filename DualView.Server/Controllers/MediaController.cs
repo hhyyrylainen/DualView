@@ -180,9 +180,16 @@ public class MediaController : Controller
         // Access the stream from the uploaded file
         await using var stream = file.OpenReadStream();
 
-        var media = await mediaImportHandler.ImportMedia(normalizedFileName, stream, sectionName, sourcePath);
-
-        return media.GetDTO();
+        try
+        {
+            var media = await mediaImportHandler.ImportMedia(normalizedFileName, stream, sectionName, sourcePath);
+            return media.GetDTO();
+        }
+        catch (MagickException e)
+        {
+            logger.LogWarning(e, "Uploaded file is not a readable image");
+            return BadRequest("The file is broken or its format is not supported");
+        }
     }
 
     [HttpPost("appliedTag/bulk")]
@@ -225,17 +232,15 @@ public class MediaController : Controller
         media.CropRight = request.CropRight;
         media.CropBottom = request.CropBottom;
 
+        var storage = await MediaImportHandler.GetBaseMediaFolder(databaseService, dataFolderService);
+
+        // Saving notifies clients, which may load the image again immediately, so the old files can't exist anymore
+        mediaProcessingService.NotifyMediaFileChanged(media, storage);
+
         await databaseService.SaveMediaFileAsync(media);
 
-        try
-        {
-            var storage = await MediaImportHandler.GetBaseMediaFolder(databaseService, dataFolderService);
-            mediaProcessingService.NotifyMediaFileChanged(media, storage);
-        }
-        catch (Exception e)
-        {
-            logger.LogError(e, "Failed to update thumbnail / saved file after edit");
-        }
+        // The old version may have been generated again during the saving
+        mediaProcessingService.NotifyMediaFileChanged(media, storage);
 
         return Ok();
     }

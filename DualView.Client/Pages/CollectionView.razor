@@ -1,0 +1,919 @@
+@page "/collection/{CollectionId:long}"
+@using DualView.Client.Components.Collections
+@using DualView.Shared.Requests
+@inherits CollectionPageBase
+@implements IAsyncDisposable
+@inject ScriptLoader Scripts
+@inject ViewerService Viewer
+
+<PageTitle>DualView - @CollectionName</PageTitle>
+
+<NavigationLock ConfirmExternalNavigation="hasUnsavedOrder"
+                OnBeforeInternalNavigation="OnLeaving"/>
+
+<div class="collection-view">
+    <div class="title-bar">
+        <h1 class="collection-name">@CollectionName</h1>
+        @if (collection is { IsDeleted: true })
+        {
+            <span class="badge text-bg-danger">DELETED</span>
+        }
+
+        <div class="menus" role="toolbar" aria-label="Collection actions">
+            <MenuButton Text="Collection" Disabled="collection == null">
+                <MenuItem OnClick="() => selection.SelectAll(items ?? [])">Select All</MenuItem>
+                <MenuItem OnClick="() => selection.Clear()">Deselect All</MenuItem>
+                <MenuItem OnClick="RemoveSelected" Disabled="busy">Remove Selected</MenuItem>
+                <MenuItem OnClick="UndoRemove" Disabled="busy || latestRemoval == null">Undo remove</MenuItem>
+                <MenuItem OnClick="SendSelectedToImport" Disabled="busy">Send selected to import</MenuItem>
+                <MenuItem OnClick="DeleteSelected" Disabled="busy" Dangerous="true">DELETE selected</MenuItem>
+                <hr class="dropdown-divider"/>
+                <MenuItem OnClick="DeleteOrRestoreCollection" Disabled="busy || !CanDeleteCollection"
+                          Dangerous="collection?.IsDeleted != true">
+                    @(collection?.IsDeleted == true ? "Restore collection" : "Delete collection")
+                </MenuItem>
+                <MenuItem OnClick="DeleteCollectionAndImages" Disabled="busy || !CanDeleteCollection"
+                          Dangerous="true">
+                    DELETE collection AND IMAGES
+                </MenuItem>
+            </MenuButton>
+            <MenuButton Text="View" Disabled="collection == null">
+                <MenuItem OnClick="() => GoToPage(1)" Disabled="similarityMode || CurrentPage <= 1">
+                    Go to first page
+                </MenuItem>
+                <MenuItem OnClick="() => GoToPage(totalPages)" Disabled="similarityMode || CurrentPage >= totalPages">
+                    Go to last page
+                </MenuItem>
+                <MenuItem OnClick="SortByVisualSimilarity" Disabled="similarityMode">
+                    Sort by visual similarity
+                </MenuItem>
+                <MenuItem OnClick="FindMostSimilar" Disabled="similarityMode">
+                    Find most similar images to current selection
+                </MenuItem>
+            </MenuButton>
+            <MenuButton Text="Tools" Disabled="collection == null">
+                <MenuItem Href="@($"collection/{CollectionId}/reorder")">Reorder Collection</MenuItem>
+                <MenuItem OnClick="EditTags">Edit Tags</MenuItem>
+                <MenuItem OnClick="ShowInfo">Get Info</MenuItem>
+                <hr class="dropdown-divider"/>
+                <MenuItem OnClick="TogglePairedImageMode" Checked="IsPairedImageMode">Paired image mode</MenuItem>
+            </MenuButton>
+        </div>
+    </div>
+
+    @if (similarityMode)
+    {
+        <div class="similarity-bar">
+            <span class="similarity-status" role="status">@similarityStatus</span>
+            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="ExitSimilarityMode">
+                Exit special mode
+            </button>
+        </div>
+    }
+
+    <div class="options-bar">
+        <label>
+            Items per page:
+            <select class="form-select form-select-sm" disabled="@similarityMode" @bind:get="PageSize"
+                    @bind:set="SetPageSize">
+                @foreach (var option in PageSizeOptions)
+                {
+                    <option value="@option">@option</option>
+                }
+            </select>
+        </label>
+        <label>
+            Sort by:
+            <select class="form-select form-select-sm" disabled="@similarityMode" @bind:get="SortColumn"
+                    @bind:set="SetSortColumn">
+                @foreach (var column in Enum.GetValues<CollectionSortColumn>())
+                {
+                    <option value="@column">@GetSortColumnName(column)</option>
+                }
+            </select>
+        </label>
+        <label>
+            <input type="checkbox" class="form-check-input" @bind:get="Reversed" @bind:set="SetReversed"/>
+            Reverse
+        </label>
+        <div class="search">
+            <DebouncedInput @key="(CollectionId, searchResets)" Value="@SearchText" ValueChanged="Search"
+                            ReportWhenRemoved="false" DelayMilliseconds="333"
+                            CssClass="form-control-sm" type="search" placeholder="Search item names..."
+                            aria-label="Search item names" disabled="@similarityMode"/>
+        </div>
+    </div>
+
+    <div class="items @(loading ? "items-loading" : null)" @ref="itemsArea">
+        @if (items != null)
+        {
+            <MediaGrid Items="items" Selection="selection" Label="Images" OnOpen="ShowInViewer"
+                       GetItemUrl="i => ViewerService.GetPageUrl(i.Id, CollectionId)" GetViewUrl="_ => null"
+                       DragGroup="@(CanReorder ? "collection" : null)" OnDrop="MoveItems"/>
+        }
+
+        @if (items is not { Count: > 0 })
+        {
+            <div class="items-message text-secondary">
+                @if (loading)
+                {
+                    <LoadingSpinner/>
+                }
+                else if (items == null)
+                {
+                    <p>Failed to load collection</p>
+                    <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="Load">Retry</button>
+                }
+                else if (collection == null)
+                {
+                    <p>Collection not found</p>
+                }
+                else
+                {
+                    <p>@(string.IsNullOrWhiteSpace(SearchText) ? "Nothing here" : "Nothing found")</p>
+                }
+            </div>
+        }
+    </div>
+
+    <footer class="bottom-bar">
+        @if (collection != null)
+        {
+            <div class="details">
+                <span>Created: @collection.CreatedAt.ToLocalTime().ToString("g")</span>
+                <span class="statistics">@itemCount images</span>
+                @if (selection.Count > 0)
+                {
+                    <span class="selected-count">@selection.Count selected</span>
+                }
+                <span class="tags" title="@tags">@tags</span>
+            </div>
+        }
+
+        <div class="bottom-actions">
+            @if (hasUnsavedOrder)
+            {
+                <button type="button" class="btn btn-primary btn-sm" disabled="@busy" @onclick="SaveOrder">
+                    Save Order
+                </button>
+            }
+            <PaginationBar Page="@(similarityMode ? 1 : CurrentPage)" TotalPages="totalPages"
+                           OnPageSelected="GoToPage"/>
+        </div>
+    </footer>
+</div>
+
+@code {
+    private const long UncategorizedCollectionId = 1;
+    private const int DefaultPageSize = 500;
+    private const int SimilarityPollMilliseconds = 500;
+
+    private static readonly int[] PageSizeOptions = [100, 200, 500, 1000, 2000];
+
+    private readonly GridSelection selection = new();
+
+    /// <summary>
+    ///   Scroll positions of the pages, valid only for the current search, sort and page size
+    /// </summary>
+    private readonly Dictionary<int, double> pageScrollPositions = new();
+
+    private ElementReference itemsArea;
+    private ScriptModule? module;
+    private double? scrollPositionToSet;
+
+    private CollectionDTO? collection;
+    private string tags = string.Empty;
+    private List<MediaItem>? items;
+    private int itemCount;
+    private int totalPages = 1;
+    private bool loading = true;
+
+    /// <summary>
+    ///   Prevents starting multiple modifying actions at once
+    /// </summary>
+    private bool busy;
+
+    private CollectionMediaRemovalResult? latestRemoval;
+
+    /// <summary>
+    ///   The items are in an order made by the user, which must not be replaced when loading them again. This stays on
+    ///   after saving when the items are sorted by something else than the order of the collection.
+    /// </summary>
+    private bool hasCustomOrder;
+
+    private bool hasUnsavedOrder;
+
+    private bool similarityMode;
+    private string similarityStatus = string.Empty;
+    private List<long>? similarityOrder;
+    private CancellationTokenSource? similarityCancellation;
+
+    /// <summary>
+    ///   Incremented to replace text that was rejected with the current search
+    /// </summary>
+    private int searchResets;
+
+    private Location? loadedLocation;
+    private Location? shownLocation;
+
+    [SupplyParameterFromQuery(Name = "page")]
+    public int? PageParameter { get; set; }
+
+    [SupplyParameterFromQuery(Name = "size")]
+    public int? PageSizeParameter { get; set; }
+
+    [SupplyParameterFromQuery(Name = "sort")]
+    public string? SortParameter { get; set; }
+
+    [SupplyParameterFromQuery(Name = "reverse")]
+    public bool Reversed { get; set; }
+
+    [SupplyParameterFromQuery(Name = "search")]
+    public string? SearchText { get; set; }
+
+    private int CurrentPage => Math.Max(1, PageParameter ?? 1);
+
+    private int PageSize => PageSizeParameter is { } size && PageSizeOptions.Contains(size) ? size : DefaultPageSize;
+
+    private CollectionSortColumn SortColumn =>
+        Enum.TryParse<CollectionSortColumn>(SortParameter, true, out var column) && Enum.IsDefined(column)
+            ? column
+            : CollectionSortColumn.CollectionOrder;
+
+    private SortDirection SortDirection => Reversed ? SortDirection.Descending : SortDirection.Ascending;
+
+    private string CollectionName => collection?.Name ?? "Collection";
+    /// <summary>
+    ///   Moving items in search results would also move the images that aren't shown
+    /// </summary>
+    private bool CanReorder => !similarityMode && string.IsNullOrEmpty(SearchText);
+
+    private bool CanDeleteCollection => CollectionId != UncategorizedCollectionId;
+    private bool IsPairedImageMode => collection?.ImageGroupSize == 2;
+
+    public async ValueTask DisposeAsync()
+    {
+        Dispose();
+
+        if (module != null)
+            await module.DisposeAsync();
+    }
+
+    protected override void OnInitialized()
+    {
+        module = Scripts.Get("./Pages/CollectionView.razor.js");
+        selection.OnChanged += OnSelectionChanged;
+    }
+
+    protected override void OnDispose()
+    {
+        selection.OnChanged -= OnSelectionChanged;
+        StopSimilarityMode();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var location = new Location(CollectionId, CurrentPage, PageSize, SortColumn, Reversed, SearchText);
+        var previous = loadedLocation;
+
+        if (previous == location)
+            return;
+
+        loadedLocation = location;
+
+        // Results for the previous location aren't wanted anymore
+        ++LoadVersion;
+        hasCustomOrder = false;
+        hasUnsavedOrder = false;
+
+        if (previous != null && previous.CollectionId != CollectionId)
+            ResetCollection();
+
+        // The special mode always shows everything, so this happens when going back in the browser
+        if (similarityMode && (CurrentPage != 1 || !string.IsNullOrEmpty(SearchText)))
+            StopSimilarityMode();
+
+        if (previous != null && previous with { Page = CurrentPage } == location)
+        {
+            // The old page is still visible at this point
+            var position = await module!.InvokeAsync<double>("getScroll", itemsArea);
+            pageScrollPositions[previous.Page] = position;
+
+            if (loadedLocation != location)
+                return;
+
+            await Load(pageScrollPositions.TryGetValue(CurrentPage, out var newPosition) ? newPosition : 0);
+        }
+        else
+        {
+            pageScrollPositions.Clear();
+            await Load();
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (scrollPositionToSet is not { } position)
+            return;
+
+        scrollPositionToSet = null;
+        await module!.InvokeVoidAsync("setScroll", itemsArea, position);
+    }
+
+    protected override Task RefreshAsync()
+    {
+        return Load();
+    }
+
+    private static string GetSortColumnName(CollectionSortColumn column)
+    {
+        return column switch
+        {
+            CollectionSortColumn.CollectionOrder => "Collection order",
+            CollectionSortColumn.ImportedAt => "Imported at",
+            CollectionSortColumn.LastViewed => "Last viewed",
+            _ => column.ToString(),
+        };
+    }
+
+    private Task Load()
+    {
+        return Load(null);
+    }
+
+    private async Task Load(double? scrollPosition)
+    {
+        var version = ++LoadVersion;
+        loading = true;
+
+        await TryAsync("Failed to load collection", async () =>
+        {
+            try
+            {
+                await LoadCollection(version, scrollPosition);
+            }
+            catch (Exception) when (version != LoadVersion)
+            {
+                // Something else is already being loaded
+            }
+        });
+
+        if (version == LoadVersion)
+            loading = false;
+    }
+
+    private async Task LoadCollection(int version, double? scrollPosition)
+    {
+        var id = CollectionId;
+        var infoTask = LoadInfo(id);
+        var contentsTask = LoadContents(id);
+        await Task.WhenAll(infoTask, contentsTask);
+
+        if (version != LoadVersion || Disposed)
+            return;
+
+        (collection, tags) = await infoTask;
+        var (newItems, matchingItems, newItemCount) = await contentsTask;
+
+        itemCount = newItemCount;
+        totalPages = similarityMode ? 1 : PaginationBar.CalculateTotalPages(matchingItems, PageSize);
+
+        // The last items of the last page may have been removed
+        if (newItems.Count == 0 && !similarityMode && CurrentPage > totalPages)
+        {
+            hasUnsavedOrder = false;
+            NavigateWith(new() { ["page"] = ToPageParameter(totalPages) }, true);
+            return;
+        }
+
+        if (hasCustomOrder && items != null)
+        {
+            var merged = ItemOrder.Merge(items, newItems);
+
+            // For example another tab may have made the same change
+            if (SortColumn == CollectionSortColumn.CollectionOrder && ItemOrder.HasSameOrder(merged, newItems))
+            {
+                hasCustomOrder = false;
+                hasUnsavedOrder = false;
+            }
+
+            newItems = merged;
+        }
+
+        items = newItems;
+        shownLocation = loadedLocation;
+        ListenToUpdatesOf(newItems);
+        selection.RemoveMissing(newItems);
+        scrollPositionToSet = scrollPosition ?? scrollPositionToSet;
+    }
+
+    private async Task<(CollectionDTO? Collection, string Tags)> LoadInfo(long id)
+    {
+        var info = await FindCollectionAsync(id);
+
+        // Tags of deleted collections can't be loaded
+        if (info == null || info.IsDeleted)
+            return (info, info == null ? string.Empty : tags);
+
+        return (info, await LoadTags(id));
+    }
+
+    private async Task<string> LoadTags(long id)
+    {
+        return string.Join(", ", (await Database.GetCollectionAppliedTagsAsync(id)).Select(AppliedTagText.ToText));
+    }
+
+    private async Task<(List<MediaItem> Items, int MatchingItems, int TotalItems)> LoadContents(long id)
+    {
+        if (similarityMode)
+        {
+            var allMedia = await Database.GetCollectionContents(id);
+            if (similarityOrder != null)
+            {
+                var mediaById = allMedia.ToDictionary(m => m.Id);
+                allMedia = similarityOrder.Where(mediaById.ContainsKey).Select(i => mediaById[i]).ToList();
+            }
+
+            if (Reversed)
+                allMedia.Reverse();
+
+            return (allMedia.Select(MediaItem.From).ToList(), allMedia.Count, allMedia.Count);
+        }
+
+        var (sortColumn, direction) = (SortColumn, SortDirection);
+        var searching = !string.IsNullOrWhiteSpace(SearchText);
+        var (media, matchingItems) = await Database.GetCollectionContents(id, CurrentPage - 1, PageSize, sortColumn,
+            direction, SearchText);
+        var totalItems = matchingItems;
+
+        if (searching)
+            (_, totalItems) = await Database.GetCollectionContents(id, 0, 1, sortColumn, direction);
+
+        return (media.Select(MediaItem.From).ToList(), matchingItems, totalItems);
+    }
+
+    private void ResetCollection()
+    {
+        StopSimilarityMode();
+        collection = null;
+        tags = string.Empty;
+        items = null;
+        latestRemoval = null;
+        selection.Clear();
+    }
+
+    private void OnSelectionChanged()
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    // Location
+
+    private async Task OnLeaving(LocationChangingContext context)
+    {
+        if (!await ConfirmLeavingAsync(context, hasUnsavedOrder))
+            ++searchResets;
+    }
+
+    private static object? ToPageParameter(int page)
+    {
+        return page <= 1 ? null : page;
+    }
+
+    private void NavigateWith(Dictionary<string, object?> parameters, bool replace)
+    {
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(parameters), replace: replace);
+    }
+
+    private void GoToPage(int page)
+    {
+        NavigateWith(new() { ["page"] = ToPageParameter(page) }, false);
+    }
+
+    private void SetPageSize(int size)
+    {
+        NavigateWith(new() { ["size"] = size == DefaultPageSize ? null : size, ["page"] = null }, true);
+    }
+
+    private void SetSortColumn(CollectionSortColumn column)
+    {
+        NavigateWith(new()
+        {
+            ["sort"] = column == CollectionSortColumn.CollectionOrder ? null : column.ToString(),
+        }, true);
+    }
+
+    private void SetReversed(bool reversed)
+    {
+        NavigateWith(new() { ["reverse"] = reversed ? true : null }, true);
+    }
+
+    private void Search(string text)
+    {
+        if (text == (SearchText ?? string.Empty))
+            return;
+
+        // Only the start and end of a search are separate steps in the browser history
+        var replace = !string.IsNullOrEmpty(SearchText) && !string.IsNullOrEmpty(text);
+        NavigateWith(new() { ["search"] = string.IsNullOrWhiteSpace(text) ? null : text, ["page"] = null }, replace);
+    }
+
+    // Items
+
+    private void ShowInViewer(MediaItem item)
+    {
+        Viewer.Show(item, new CollectionBrowse(CollectionId, Database));
+    }
+
+    private void MoveItems(GridDrop drop)
+    {
+        // While another page is loading, the items of the previous one are still visible
+        if (items == null || !CanReorder || shownLocation != loadedLocation)
+            return;
+
+        var newItems = ListOrderUtils.MoveItems(items, drop.Items.Contains, drop.Index);
+
+        if (ItemOrder.HasSameOrder(items, newItems))
+            return;
+
+        items = newItems;
+        hasCustomOrder = true;
+        hasUnsavedOrder = true;
+    }
+
+    private Task SaveOrder()
+    {
+        return RunAction("Failed to save collection order", async () =>
+        {
+            if (!hasUnsavedOrder || items is not { Count: > 0 })
+                return;
+
+            var location = loadedLocation;
+            var savedItems = items;
+            await Database.ReorderCollectionPageAsync(CollectionId, new CollectionReorderRequest
+            {
+                MediaIds = savedItems.Select(i => i.Id).ToList(),
+                SortColumn = SortColumn,
+                SortDirection = SortDirection,
+            });
+
+            // More changes may have been made while waiting
+            if (location != loadedLocation || !ItemOrder.HasSameOrder(items, savedItems))
+                return;
+
+            hasUnsavedOrder = false;
+            hasCustomOrder = SortColumn != CollectionSortColumn.CollectionOrder;
+        });
+    }
+
+    private async Task RunAction(string errorTitle, Func<Task> action)
+    {
+        if (busy)
+            return;
+
+        busy = true;
+        await TryAsync(errorTitle, action);
+        busy = false;
+    }
+
+    private List<long> GetSelectedIds()
+    {
+        return selection.GetInOrder(items ?? []);
+    }
+
+    private Task RemoveSelected()
+    {
+        return RunAction("Failed to remove selected media", async () =>
+        {
+            var id = CollectionId;
+            var mediaIds = GetSelectedIds();
+            if (mediaIds.Count == 0)
+                return;
+
+            var preview = await Database.PreviewCollectionMediaRemovalAsync(id, mediaIds);
+            if (preview.OrphanedMediaIds.Count > 0 && await Dialogs.ShowConfirmation("Remove selected media?",
+                    $"{preview.OrphanedMediaIds.Count} selected image(s) would no longer be in any collection. " +
+                    "They will be added to the Uncategorized collection. Continue?", true) != true)
+            {
+                return;
+            }
+
+            var removal = await Database.RemoveMediaFromCollectionAsync(id, mediaIds);
+
+            if (id != CollectionId)
+                return;
+
+            latestRemoval = removal;
+            await Load();
+        });
+    }
+
+    private Task UndoRemove()
+    {
+        return RunAction("Failed to undo media removal", UndoLatestRemoval);
+    }
+
+    private async Task UndoLatestRemoval()
+    {
+        if (latestRemoval is not { } removal)
+            return;
+
+        await Database.UndoCollectionMediaRemovalAsync(removal);
+
+        if (latestRemoval == removal)
+            latestRemoval = null;
+
+        await Load();
+    }
+
+    private Task SendSelectedToImport()
+    {
+        return RunAction("Failed to send selected media to import", async () =>
+        {
+            var mediaIds = GetSelectedIds();
+            if (mediaIds.Count > 0)
+                await Database.AddMediaToActiveUploadSectionAsync(mediaIds);
+        });
+    }
+
+    private async Task<int> CountInOtherCollections(long id, IEnumerable<long> mediaIds)
+    {
+        var count = 0;
+        foreach (var mediaId in mediaIds)
+        {
+            if ((await Database.GetMediaCollectionsAsync(mediaId)).Any(c => c != id))
+                ++count;
+        }
+
+        return count;
+    }
+
+    private Task DeleteSelected()
+    {
+        return RunAction("Failed to delete selected media", async () =>
+        {
+            var mediaIds = GetSelectedIds();
+            if (mediaIds.Count == 0)
+                return;
+
+            var inOtherCollections = await CountInOtherCollections(CollectionId, mediaIds);
+            if (inOtherCollections > 0 && await Dialogs.ShowConfirmation("Delete selected media?",
+                    $"{inOtherCollections} selected image(s) are also in another collection. " +
+                    "They will be marked as deleted everywhere and removed during purge. Continue?", true) != true)
+            {
+                return;
+            }
+
+            foreach (var mediaId in mediaIds)
+                await Database.DeleteMediaAsync(mediaId);
+
+            await Load();
+        });
+    }
+
+    // Collection
+
+    private Task DeleteOrRestoreCollection()
+    {
+        if (collection == null || !CanDeleteCollection)
+            return Task.CompletedTask;
+
+        if (collection.IsDeleted)
+            return RunAction("Failed to restore collection", RestoreCollection);
+
+        return RunAction("Failed to delete collection", async () =>
+        {
+            var id = CollectionId;
+            var orphanedCount = await Database.GetCollectionOrphanedMediaCountAsync(id);
+            if (orphanedCount > 0 && await Dialogs.ShowConfirmation("Delete collection?",
+                    $"{orphanedCount} non-deleted image(s) would become orphaned and will eventually be moved to " +
+                    "the Uncategorized collection. Continue?", true) != true)
+            {
+                return;
+            }
+
+            await Database.DeleteCollectionAsync(id);
+            await Load();
+        });
+    }
+
+    private async Task DeleteCollectionAndImages()
+    {
+        if (collection == null || !CanDeleteCollection)
+            return;
+
+        if (collection.IsDeleted)
+        {
+            if (await Dialogs.ShowConfirmation("Undo collection deletion?",
+                    "This collection is already deleted. Do you want to undo the deletion?", true) == true)
+            {
+                await RunAction("Failed to restore collection", RestoreCollection);
+            }
+
+            return;
+        }
+
+        await RunAction("Failed to delete collection and images", async () =>
+        {
+            var id = CollectionId;
+            if (await Dialogs.ShowConfirmation("DELETE collection AND images?",
+                    "This will mark the collection and every non-deleted image in it as deleted. " +
+                    "This is a dangerous operation. Continue?", true) != true)
+            {
+                return;
+            }
+
+            var contents = await Database.GetCollectionContents(id);
+            var inOtherCollections = await CountInOtherCollections(id, contents.Select(m => m.Id));
+            if (inOtherCollections > 0 && await Dialogs.ShowConfirmation(
+                    "Confirm DELETE collection AND images?",
+                    $"{inOtherCollections} image(s) are also in other collections and will be marked as deleted " +
+                    "there too. Continue?", true) != true)
+            {
+                return;
+            }
+
+            var removal = await Database.DeleteCollectionAndImagesAsync(id);
+
+            if (id != CollectionId)
+                return;
+
+            latestRemoval = removal;
+            await Load();
+        });
+    }
+
+    private async Task RestoreCollection()
+    {
+        var id = CollectionId;
+        var undo = latestRemoval?.CollectionWasDeleted == true;
+
+        if (await Dialogs.ShowConfirmation(undo ? "Undo collection deletion?" : "Restore collection?",
+                undo ? "Undo the collection and image deletion?" : "Restore this collection?", true) != true)
+        {
+            return;
+        }
+
+        if (undo)
+        {
+            await UndoLatestRemoval();
+            return;
+        }
+
+        await Database.RestoreCollectionAsync(id);
+        await Load();
+    }
+
+    private async Task EditTags()
+    {
+        var id = CollectionId;
+        await TagEditorDialog.ShowForCollection(Dialogs, id).Result;
+
+        await TryAsync("Failed to load tags", async () =>
+        {
+            var newTags = await LoadTags(id);
+            if (id == CollectionId)
+                tags = newTags;
+        });
+    }
+
+    private void ShowInfo()
+    {
+        if (collection == null)
+            return;
+
+        Dialogs.ShowNotice($"Id: {collection.Id}\nName: {collection.Name}\n" +
+            $"Created: {collection.CreatedAt.ToLocalTime():g}\nUpdated: {collection.UpdatedAt.ToLocalTime():g}\n" +
+            $"Last viewed: {collection.LastViewed?.ToLocalTime().ToString("g") ?? "Never"}\n" +
+            $"Folder IDs: {string.Join(", ", collection.FolderIds)}", "Collection information");
+    }
+
+    private Task TogglePairedImageMode()
+    {
+        return RunAction("Failed to change paired image mode", async () =>
+        {
+            if (collection is not { } changed)
+                return;
+
+            var groupSize = IsPairedImageMode ? 1 : 2;
+            await Database.SetCollectionImageGroupSizeAsync(changed.Id, groupSize);
+            changed.ImageGroupSize = groupSize;
+        });
+    }
+
+    // Visual similarity
+
+    private Task SortByVisualSimilarity()
+    {
+        return StartSimilarityMode("Starting visual similarity sorting...",
+            "Failed to sort collection by visual similarity",
+            () => BackendAPI.StartCollectionVisualSimilaritySort(CollectionId));
+    }
+
+    private async Task FindMostSimilar()
+    {
+        var selectedIds = GetSelectedIds();
+        if (selectedIds.Count == 0)
+        {
+            Dialogs.ShowNotice("Select at least one image first.");
+            return;
+        }
+
+        await StartSimilarityMode("Starting visual similarity search...", "Failed to find similar images",
+            () => BackendAPI.StartCollectionVisualSimilaritySort(CollectionId, selectedIds));
+    }
+
+    private async Task StartSimilarityMode(string initialStatus, string errorTitle, Func<Task<long>> start)
+    {
+        if (similarityMode || (hasUnsavedOrder && !await ConfirmDiscardingOrderAsync()))
+            return;
+
+        hasUnsavedOrder = false;
+        hasCustomOrder = false;
+        similarityMode = true;
+        similarityStatus = initialStatus;
+        var cancellation = new CancellationTokenSource();
+        similarityCancellation = cancellation;
+        var token = cancellation.Token;
+
+        if (CurrentPage != 1 || !string.IsNullOrEmpty(SearchText))
+        {
+            NavigateWith(new() { ["page"] = null, ["search"] = null }, false);
+        }
+        else
+        {
+            // This mode shows the items of all pages
+            await Load();
+        }
+
+        var succeeded = await TryAsync(errorTitle, async () =>
+        {
+            try
+            {
+                if (!token.IsCancellationRequested)
+                    await MonitorSimilaritySort(await start(), token);
+            }
+            catch (Exception) when (token.IsCancellationRequested)
+            {
+                // The user has already left the mode
+            }
+        });
+
+        if (!succeeded && !token.IsCancellationRequested)
+            await ExitSimilarityMode();
+    }
+
+    private async Task MonitorSimilaritySort(long operationId, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            var status = await BackendAPI.GetOperationStatus(operationId);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (status.Error)
+            {
+                similarityStatus = status.Completed
+                    ? "Visual similarity sorting failed."
+                    : "Visual similarity sorting failed or was lost.";
+                return;
+            }
+
+            if (status.Completed)
+            {
+                var order = await BackendAPI.GetCollectionVisualSimilarityOrder(operationId);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                similarityOrder = order;
+                similarityStatus =
+                    "Visual similarity sorting complete. Most similar images are first (or last if reversed).";
+                await Load(0);
+                return;
+            }
+
+            var progress = Math.Clamp(status.CompletionFraction * 100, 0, 100);
+            similarityStatus = $"Visual similarity mode: {progress:0.#}% — {status.Message ?? status.MainStatusText}";
+            StateHasChanged();
+
+            await Task.Delay(SimilarityPollMilliseconds, cancellationToken);
+        }
+    }
+
+    private void StopSimilarityMode()
+    {
+        similarityCancellation?.Cancel();
+        similarityCancellation?.Dispose();
+        similarityCancellation = null;
+        similarityMode = false;
+        similarityStatus = string.Empty;
+        similarityOrder = null;
+    }
+
+    private Task ExitSimilarityMode()
+    {
+        StopSimilarityMode();
+        return Load();
+    }
+
+    private sealed record Location(long CollectionId, int Page, int PageSize, CollectionSortColumn SortColumn,
+        bool Reversed, string? Search);
+}

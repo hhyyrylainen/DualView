@@ -1,0 +1,54 @@
+@inject LoginState LoginState
+@inject LoginService LoginService
+
+<PageTitle>DualView - Log in</PageTitle>
+
+<main class="login">
+    <h1 class="h3 text-center">DualView</h1>
+
+    @if (LoginState.Status?.PasswordSet == true)
+    {
+        <form @onsubmit="LogIn">
+            <label class="form-label" for="login-password">Password</label>
+            <input id="login-password" type="password" class="form-control @(error != null ? "is-invalid" : null)"
+                   autocomplete="current-password" autofocus required @bind="password" @bind:event="oninput"/>
+            <p class="text-danger mt-1 mb-0" role="alert">@error</p>
+            <button type="submit" class="btn btn-primary w-100 mt-3" disabled="@loggingIn">Log in</button>
+        </form>
+    }
+    else
+    {
+        <p class="text-center">
+            This server can only be used on the computer it is running on. To allow using it from here, set a login
+            password in the settings on that computer.
+        </p>
+    }
+</main>
+
+@code {
+    private string password = string.Empty;
+    private string? error;
+    private bool loggingIn;
+
+    private async Task LogIn()
+    {
+        if (loggingIn)
+            return;
+
+        loggingIn = true;
+        error = null;
+
+        try
+        {
+            error = await LoginService.LoginAsync(password);
+        }
+        catch (Exception e)
+        {
+            error = e.Message;
+        }
+        finally
+        {
+            loggingIn = false;
+        }
+    }
+}

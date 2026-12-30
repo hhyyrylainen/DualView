@@ -1,0 +1,130 @@
+@using DualView.Client.Components.Import.Scans
+@inherits ImporterTabBase
+
+@if (activated)
+{
+    <div class="scans">
+        @if (loading)
+        {
+            <LoadingSpinner/>
+        }
+        else if (collections.Count == 0)
+        {
+            <p class="p-3 text-secondary">
+                No scanned galleries. Galleries sent with the browser extension are shown here.
+            </p>
+        }
+
+        @foreach (var collection in collections)
+        {
+            <ScannedCollectionPanel @key="collection.Id" InitialData="collection" Active="Active"
+                                    OnRemoved="() => Remove(collection.Id)"/>
+        }
+    </div>
+}
+
+@code {
+    private readonly HashSet<long> removedIds = new();
+    private readonly HashSet<long> loadingIds = new();
+    private readonly HashSet<long> changedWhileLoading = new();
+    private readonly List<ScannedCollectionDTO> collections = [];
+
+    /// <summary>
+    ///   Nothing is loaded before the first time this tab is shown
+    /// </summary>
+    private bool activated;
+
+    private bool loading;
+
+    protected override void Subscribe()
+    {
+        SignalR.OnScannedCollectionUpdated += OnScannedCollectionUpdated;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnScannedCollectionUpdated -= OnScannedCollectionUpdated;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Active || activated)
+            return;
+
+        activated = true;
+        loading = true;
+        await TryAsync("Failed to load scanned galleries", LoadAsync);
+        loading = false;
+    }
+
+    protected override Task RefreshAsync()
+    {
+        // The existing panels refresh themselves
+        return activated ? LoadAsync() : Task.CompletedTask;
+    }
+
+    private async Task LoadAsync()
+    {
+        var loaded = await Database.GetScannedCollectionsAsync();
+
+        // Updates received while loading have newer data than this
+        foreach (var collection in loaded)
+            Add(collection);
+    }
+
+    private void Add(ScannedCollectionDTO collection)
+    {
+        if (!removedIds.Contains(collection.Id) && collections.All(c => c.Id != collection.Id))
+            collections.Add(collection);
+    }
+
+    private void Remove(long id)
+    {
+        removedIds.Add(id);
+        collections.RemoveAll(c => c.Id == id);
+    }
+
+    private void OnScannedCollectionUpdated(long id)
+    {
+        RunInBackground("Failed to load scanned gallery", async () =>
+        {
+            // The panels listen to their own updates
+            if (activated && collections.All(c => c.Id != id))
+                await LoadNewAsync(id);
+        });
+    }
+
+    private async Task LoadNewAsync(long id)
+    {
+        if (!loadingIds.Add(id))
+        {
+            changedWhileLoading.Add(id);
+            return;
+        }
+
+        try
+        {
+            ScannedCollectionDTO? collection;
+
+            do
+            {
+                changedWhileLoading.Remove(id);
+                collection = await Database.GetScannedCollectionAsync(id);
+            } while (changedWhileLoading.Contains(id));
+
+            if (collection == null)
+            {
+                Remove(id);
+            }
+            else
+            {
+                Add(collection);
+            }
+        }
+        finally
+        {
+            loadingIds.Remove(id);
+            changedWhileLoading.Remove(id);
+        }
+    }
+}

@@ -1,0 +1,210 @@
+@page "/collection/{CollectionId:long}/reorder"
+@using DualView.Client.Components.Collections
+@inherits CollectionPageBase
+
+<PageTitle>DualView - Reorder Collection</PageTitle>
+
+<NavigationLock ConfirmExternalNavigation="HasChanges"
+                OnBeforeInternalNavigation="c => ConfirmLeavingAsync(c, HasChanges)"/>
+
+<div class="reorder">
+    <h1 class="reorder-title">Reorder Collection: @(collection?.Name ?? "Collection")</h1>
+
+    @if (loaded)
+    {
+        <div class="lists">
+            <section class="list">
+                <h2 class="list-title">Main List</h2>
+                <div class="list-items">
+                    <MediaGrid Items="mainList" Selection="mainSelection" ItemWidth="120" ItemHeight="160"
+                               Label="Main List" ScrollKey="main"/>
+                </div>
+            </section>
+
+            <div class="move-buttons">
+                <button type="button" class="btn btn-outline-secondary" title="Move to workspace"
+                        aria-label="Move to workspace" @onclick="MoveToWorkspace">
+                    <span class="move-icon">&gt;&gt;</span>
+                </button>
+                <button type="button" class="btn btn-outline-secondary" aria-label="Move from workspace"
+                        title="Move from workspace in front of the first selected item in the main list"
+                        @onclick="MoveFromWorkspace">
+                    <span class="move-icon">&lt;&lt;</span>
+                </button>
+            </div>
+
+            <section class="list">
+                <h2 class="list-title">Workspace</h2>
+                <div class="list-items">
+                    <MediaGrid Items="workspace" Selection="workspaceSelection" ItemWidth="120" ItemHeight="160"
+                               Label="Workspace" ScrollKey="workspace"/>
+                </div>
+            </section>
+        </div>
+    }
+    else
+    {
+        <div class="lists-message text-secondary">
+            @if (loading)
+            {
+                <LoadingSpinner/>
+            }
+            else if (notFound)
+            {
+                <p>Collection not found</p>
+            }
+            else
+            {
+                <p>Failed to load items for reorder</p>
+                <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="Load">Retry</button>
+            }
+        </div>
+    }
+
+    <div class="bottom-bar">
+        <button type="button" class="btn btn-primary" disabled="@(!HasChanges || saving)" @onclick="Apply">
+            Apply
+        </button>
+        <a class="btn btn-outline-secondary" href="@($"collection/{CollectionId}")">Close</a>
+    </div>
+</div>
+
+@code {
+    private readonly GridSelection mainSelection = new();
+    private readonly GridSelection workspaceSelection = new();
+
+    private CollectionDTO? collection;
+    private List<MediaItem> mainList = [];
+    private List<MediaItem> workspace = [];
+
+    /// <summary>
+    ///   The current order on the server
+    /// </summary>
+    private List<MediaItem> savedOrder = [];
+
+    private long? loadedCollectionId;
+    private bool loading = true;
+    private bool loaded;
+    private bool notFound;
+    private bool saving;
+
+    /// <summary>
+    ///   Items left in the workspace go to the end
+    /// </summary>
+    private IEnumerable<MediaItem> NewOrder => mainList.Concat(workspace);
+
+    private bool HasChanges => !ItemOrder.HasSameOrder(NewOrder, savedOrder);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loadedCollectionId == CollectionId)
+            return;
+
+        loadedCollectionId = CollectionId;
+        loaded = false;
+        mainList = [];
+        workspace = [];
+        savedOrder = [];
+        mainSelection.Clear();
+        workspaceSelection.Clear();
+        await Load();
+    }
+
+    protected override Task RefreshAsync()
+    {
+        return Load();
+    }
+
+    private async Task Load()
+    {
+        var version = ++LoadVersion;
+        loading = true;
+
+        await TryAsync("Failed to load items for reorder", async () =>
+        {
+            try
+            {
+                await LoadItems(version);
+            }
+            catch (Exception) when (version != LoadVersion)
+            {
+                // Something else is already being loaded
+            }
+        });
+
+        if (version == LoadVersion)
+            loading = false;
+    }
+
+    private async Task LoadItems(int version)
+    {
+        var collectionTask = FindCollectionAsync(CollectionId);
+        var contentsTask = Database.GetCollectionContents(CollectionId);
+        await Task.WhenAll(collectionTask, contentsTask);
+
+        if (version != LoadVersion || Disposed)
+            return;
+
+        collection = await collectionTask;
+        notFound = collection == null;
+        loaded = !notFound;
+
+        var newItems = (await contentsTask).Select(MediaItem.From).ToList();
+        ListenToUpdatesOf(newItems);
+
+        // Items may have been added or removed elsewhere, but the new order must not be lost
+        var hadChanges = HasChanges;
+        var newItemsById = newItems.ToDictionary(i => i.Id);
+        workspace = workspace.Where(i => newItemsById.ContainsKey(i.Id)).Select(i => newItemsById[i.Id]).ToList();
+        var newMainItems = newItems.Except(workspace).ToList();
+        mainList = hadChanges ? ItemOrder.Merge(mainList, newMainItems) : newMainItems;
+        savedOrder = newItems;
+        mainSelection.RemoveMissing(mainList);
+        workspaceSelection.RemoveMissing(workspace);
+    }
+
+    private void MoveToWorkspace()
+    {
+        var selected = mainList.Where(i => mainSelection.IsSelected(i.Id)).ToList();
+        mainList = mainList.Except(selected).ToList();
+        workspace = workspace.Concat(selected).ToList();
+        mainSelection.Clear();
+    }
+
+    private void MoveFromWorkspace()
+    {
+        var selected = workspace.Where(i => workspaceSelection.IsSelected(i.Id)).ToList();
+        if (selected.Count == 0)
+        {
+            Dialogs.ShowNotice("Select something in the main view to insert in front of first");
+            return;
+        }
+
+        var insertIndex = mainList.FindIndex(i => mainSelection.IsSelected(i.Id));
+        if (insertIndex < 0)
+            insertIndex = mainList.Count;
+
+        var newMainList = mainList.ToList();
+        newMainList.InsertRange(insertIndex, selected);
+        mainList = newMainList;
+        workspace = workspace.Except(selected).ToList();
+        workspaceSelection.Clear();
+    }
+
+    private async Task Apply()
+    {
+        var id = CollectionId;
+        var newOrder = NewOrder.ToList();
+        saving = true;
+
+        await TryAsync("Failed to apply new order", async () =>
+        {
+            await Database.ReorderCollection(id, newOrder.Select(i => i.Id).ToList());
+
+            if (id == CollectionId)
+                savedOrder = newOrder;
+        });
+
+        saving = false;
+    }
+}

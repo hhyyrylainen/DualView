@@ -1,0 +1,54 @@
+@using System.Globalization
+@inherits LiveComponentBase
+
+<NamedTextPanel @ref="panel" Location="Location" OnLocationChanged="OnLocationChanged" GetUrl="GetUrl" Load="Load"
+                Create="Create" Save="Save" Title="Modifier" PluralTitle="Modifiers" ErrorName="tag modifier"
+                NameLabel="Name:" TextLabel="Description:" Placeholder="Enter modifier name..."/>
+
+@code {
+    private NamedTextPanel? panel;
+
+    [Parameter]
+    [EditorRequired]
+    public required PanelLocation Location { get; set; }
+
+    [Parameter]
+    public EventCallback<PanelLocation> OnLocationChanged { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required Func<PanelLocation, string> GetUrl { get; set; }
+
+    protected override void Subscribe()
+    {
+        SignalR.OnTagModifiersUpdated += OnTagModifiersUpdated;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnTagModifiersUpdated -= OnTagModifiersUpdated;
+    }
+
+    private async Task<List<NamedTextItem>> Load()
+    {
+        var modifiers = await Database.GetAllTagModifiersAsync();
+        return modifiers.Select(m => new NamedTextItem(m.Id.ToString(CultureInfo.InvariantCulture),
+            new NamedText(m.Name, m.Description ?? string.Empty))).ToList();
+    }
+
+    private async Task Create(NamedText data)
+    {
+        var id = await Database.CreateTagModifierAsync(data.Name);
+        await Database.UpdateTagModifierAsync(id, data.Name, data.Text);
+    }
+
+    private Task Save(string key, NamedText data)
+    {
+        return Database.UpdateTagModifierAsync(long.Parse(key, CultureInfo.InvariantCulture), data.Name, data.Text);
+    }
+
+    private void OnTagModifiersUpdated()
+    {
+        RunInBackground("Failed to refresh modifiers", () => panel?.ReloadAsync() ?? Task.CompletedTask);
+    }
+}

@@ -1,0 +1,24 @@
+@inject ClipboardService Clipboard
+
+<p class="dialog-message">@Exception.Message</p>
+
+<details class="mb-3">
+    <summary>Details</summary>
+    <pre class="error-details">@Exception</pre>
+</details>
+
+<div class="dialog-buttons">
+    <button type="button" class="btn btn-outline-secondary" @onclick="() => Clipboard.CopyAsync(Exception.ToString())">
+        Copy Exception
+    </button>
+    <button type="button" class="btn btn-primary" autofocus @onclick="() => Dialog.Close()">OK</button>
+</div>
+
+@code {
+    [CascadingParameter]
+    public required DialogReference Dialog { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public required Exception Exception { get; set; }
+}

@@ -1,0 +1,301 @@
+@page "/settings"
+@using System.Globalization
+@using DualView.Client.Components.Settings
+@using DualView.Shared.Models
+@inherits LiveComponentBase
+@inject ClipboardService Clipboard
+
+<PageTitle>DualView - Settings</PageTitle>
+
+<NavigationLock ConfirmExternalNavigation="form.HasChanges" OnBeforeInternalNavigation="ConfirmLeaving"/>
+
+<div class="settings">
+    <h1 class="visually-hidden">Settings</h1>
+
+    <nav class="nav nav-tabs settings-tabs" aria-label="Settings">
+        @foreach (var (id, title) in Tabs)
+        {
+            <a class="nav-link @(id == CurrentTab ? "active" : null)" href="@GetUrl(id)"
+               aria-current="@(id == CurrentTab ? "page" : null)">
+                @title
+            </a>
+        }
+    </nav>
+
+    <div class="settings-tab">
+        <div class="settings-fields">
+            @if (CurrentTab == LoginTab)
+            {
+                <WebLoginSettings/>
+            }
+            else if (!loaded)
+            {
+                @if (loadFailed)
+                {
+                    <p>The settings could not be loaded.</p>
+                    <button type="button" class="btn btn-outline-secondary" @onclick="TryLoad">Try again</button>
+                }
+                else
+                {
+                    <LoadingSpinner/>
+                }
+            }
+            else if (CurrentTab == MiscTab)
+            {
+                <div class="mb-3">
+                    <label for="ai-url" class="form-label">AIRunManager URL</label>
+                    <input id="ai-url" class="form-control" maxlength="@MaxTextLength" autocomplete="off"
+                           placeholder="AIRunManager URL (e.g. http://localhost:5000)" spellcheck="false"
+                           @bind="form.AIRunManagerUrl.Value" @bind:event="oninput"/>
+                </div>
+                <div class="mb-3">
+                    <label for="ai-key" class="form-label">AIRunManager API Key</label>
+                    <SecretInput InputId="ai-key" @bind-Value="form.AIRunManagerAccessKey.Value"
+                                 MaxLength="MaxTextLength" Placeholder="Enter AIRunManager API key"/>
+                </div>
+                <div class="mb-4">
+                    <label for="ai-prompt" class="form-label">Image tagging prompt</label>
+                    <textarea id="ai-prompt" class="form-control" rows="6" maxlength="@MaxPromptLength"
+                              placeholder="Default prompt for automatic image tagging"
+                              @bind="form.ImageTaggingPrompt.Value" @bind:event="oninput"></textarea>
+                    <button type="button" class="btn btn-outline-secondary btn-sm mt-2" @onclick="ResetPrompt">
+                        Reset prompt to default
+                    </button>
+                </div>
+                <div class="mb-4">
+                    <label for="plugin-key" class="form-label">Browser plugin access key</label>
+                    <SecretInput InputId="plugin-key" Value="@form.BrowserPluginAccessKey" ReadOnly="true"/>
+                    <div class="d-flex flex-wrap gap-2 mt-2">
+                        <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@regenerating"
+                                @onclick="RegeneratePluginKey">
+                            Regenerate key
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm"
+                                disabled="@(form.BrowserPluginAccessKey.Length < 1)"
+                                @onclick="() => Clipboard.CopyAsync(form.BrowserPluginAccessKey)">
+                            Copy key
+                        </button>
+                    </div>
+                </div>
+                <div class="mb-4">
+                    <label for="audio-buffering" class="form-label">Audio buffering (ms), desktop app only</label>
+                    <input id="audio-buffering" type="number" class="form-control number" min="0" step="5"
+                           aria-describedby="audio-buffering-help" value="@AudioBufferingText"
+                           @oninput="OnAudioBufferingInput" @onchange="() => audioBufferingText = null"/>
+                    <div id="audio-buffering-help" class="form-text">
+                        Specifies how much audio is buffered before playback starts. Higher values increase latency but
+                        reduce crackling. This doesn't affect playback in a browser.
+                    </div>
+                </div>
+                <div class="form-check mb-3">
+                    <input id="hold-purge" type="checkbox" class="form-check-input"
+                           aria-describedby="hold-purge-help" @bind="form.HoldPurge.Value"/>
+                    <label for="hold-purge" class="form-check-label">Hold purge</label>
+                    <div id="hold-purge-help" class="form-text">
+                        Prevents maintenance jobs from permanently deleting deleted items until this is turned off.
+                    </div>
+                </div>
+                <div class="form-check mb-3">
+                    <input id="use-curl" type="checkbox" class="form-check-input" aria-describedby="use-curl-help"
+                           @bind="form.UseCurlForRemoteDownloads.Value"/>
+                    <label for="use-curl" class="form-check-label">Use curl for remote downloads</label>
+                    <div id="use-curl-help" class="form-text">
+                        Uses the curl command line program for remote downloads instead of .NET HttpClient.
+                    </div>
+                </div>
+            }
+            else
+            {
+                <label for="media-folder" class="form-label">Media storage folder</label>
+                <input id="media-folder" class="form-control" maxlength="@MaxTextLength" autocomplete="off"
+                       placeholder="Custom media folder" spellcheck="false" aria-describedby="media-folder-help"
+                       @bind="form.MediaFolder.Value" @bind:event="oninput"/>
+                <div id="media-folder-help" class="form-text">
+                    A custom location where media (images etc.) are stored. This is a path on the computer running the
+                    server.
+                </div>
+            }
+        </div>
+    </div>
+
+    @if (form.HasChanges)
+    {
+        <div class="save-bar" role="region" aria-label="Unsaved changes">
+            @if (form.HasConflicts)
+            {
+                <p class="mb-0 text-center">
+                    Some settings you have changed were also changed elsewhere. Saving replaces those values.
+                </p>
+            }
+            <div class="d-flex gap-2">
+                <button type="button" class="btn btn-primary" disabled="@saving" @onclick="Save">Save Changes</button>
+                <button type="button" class="btn btn-outline-secondary" disabled="@saving" @onclick="DiscardChanges">
+                    Cancel
+                </button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private const string PageAddress = "settings";
+    private const string GeneralTab = "general";
+    private const string MiscTab = "misc";
+    private const string LoginTab = "login";
+
+    // Same as what the server accepts
+    private const int MaxTextLength = 500;
+    private const int MaxPromptLength = 10000;
+
+    private static readonly (string Id, string Title)[] Tabs =
+    [
+        (GeneralTab, "General"),
+        (MiscTab, "Misc."),
+        (LoginTab, "Web Login"),
+    ];
+
+    private readonly SettingsForm form = new();
+
+    private bool loaded;
+    private bool loadFailed;
+    private bool saving;
+    private bool regenerating;
+    private int loadVersion;
+
+    /// <summary>
+    ///   What is being typed, which may not be a number yet
+    /// </summary>
+    private string? audioBufferingText;
+
+    [SupplyParameterFromQuery(Name = "tab")]
+    public string? TabParameter { get; set; }
+
+    private string CurrentTab => Tabs.Any(t => t.Id == TabParameter) ? TabParameter! : GeneralTab;
+
+    private string AudioBufferingText =>
+        audioBufferingText ?? form.AudioBufferingMs.Value.ToString(CultureInfo.InvariantCulture);
+
+    protected override void Subscribe()
+    {
+        SignalR.OnAppSettingsUpdated += OnSettingsUpdated;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnAppSettingsUpdated -= OnSettingsUpdated;
+    }
+
+    protected override Task OnInitializedAsync()
+    {
+        return TryLoad();
+    }
+
+    /// <summary>
+    ///   Loads the current settings, but keeps unsaved changes
+    /// </summary>
+    protected override async Task RefreshAsync()
+    {
+        var version = ++loadVersion;
+        var settings = await Database.GetAppSettingsAsync();
+
+        if (version != loadVersion)
+            return;
+
+        form.Load(settings);
+        loaded = true;
+    }
+
+    private static string GetUrl(string tab)
+    {
+        return tab == GeneralTab ? PageAddress : $"{PageAddress}?tab={tab}";
+    }
+
+    private async Task TryLoad()
+    {
+        loadFailed = false;
+        loadFailed = !await TryAsync("Failed to load settings", RefreshAsync);
+    }
+
+    private async Task Save()
+    {
+        if (saving)
+            return;
+
+        saving = true;
+        var saved = await TryAsync("Failed to save settings", async () =>
+        {
+            // Everything is saved at once, so get the latest values to not undo changes made elsewhere
+            var settings = await Database.GetAppSettingsAsync();
+            form.ApplyTo(settings);
+            await Database.SaveAppSettingsAsync(settings);
+
+            // Any load started before this may have the old values
+            ++loadVersion;
+            form.MarkSaved(settings);
+        });
+        saving = false;
+
+        // Updates were ignored during the saving
+        if (saved)
+            await TryLoad();
+    }
+
+    private async Task DiscardChanges()
+    {
+        form.Reset();
+        audioBufferingText = null;
+        await TryLoad();
+    }
+
+    private void ResetPrompt()
+    {
+        form.ImageTaggingPrompt.Value = DualViewSettings.DefaultAIRunManagerImageTaggingPrompt;
+    }
+
+    private async Task RegeneratePluginKey()
+    {
+        if (regenerating)
+            return;
+
+        regenerating = true;
+        await TryAsync("Failed to regenerate browser plugin access key", async () =>
+        {
+            await BackendAPI.RegenerateBrowserPluginAccessKey();
+            await RefreshAsync();
+        });
+        regenerating = false;
+    }
+
+    private void OnAudioBufferingInput(ChangeEventArgs e)
+    {
+        audioBufferingText = e.Value as string ?? string.Empty;
+
+        if (int.TryParse(audioBufferingText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
+            form.AudioBufferingMs.Value = Math.Max(0, value);
+    }
+
+    private async Task ConfirmLeaving(LocationChangingContext context)
+    {
+        // Changing the tab keeps the changes
+        if (!form.HasChanges || Navigation.ToAbsoluteUri(context.TargetLocation).AbsolutePath ==
+            Navigation.ToAbsoluteUri(PageAddress).AbsolutePath)
+        {
+            return;
+        }
+
+        if (await Dialogs.ShowConfirmation("Discard unsaved changes?",
+                "The changed settings have not been saved. Discard the changes?", true) != true)
+        {
+            context.PreventNavigation();
+        }
+    }
+
+    private void OnSettingsUpdated()
+    {
+        RunInBackground("Failed to load settings", async () =>
+        {
+            if (!saving)
+                await RefreshAsync();
+        });
+    }
+}

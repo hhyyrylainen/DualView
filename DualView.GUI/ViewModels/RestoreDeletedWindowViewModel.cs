@@ -68,11 +68,6 @@ public class RestoreDeletedWindowViewModel : ViewModelBase, IDisposable
         }
     } = 0;
 
-    public void RefreshJobs()
-    {
-        _ = LoadJobs();
-    }
-
     public void RefreshMedia()
     {
         _ = LoadMedia();
@@ -112,19 +107,17 @@ public class RestoreDeletedWindowViewModel : ViewModelBase, IDisposable
 
     public void Refresh()
     {
+        // These need to match the order of the tabs in the window
         switch (TabIndex)
         {
             case 0:
-                RefreshJobs();
-                break;
-            case 1:
-                RefreshMedia();
-                break;
-            case 2:
                 _ = LoadFolders();
                 break;
-            case 3:
+            case 1:
                 _ = LoadCollections();
+                break;
+            case 2:
+                RefreshMedia();
                 break;
             default:
                 throw new ArgumentOutOfRangeException();
@@ -149,48 +142,11 @@ public class RestoreDeletedWindowViewModel : ViewModelBase, IDisposable
         DeletedMedia.Clear();
     }
 
-    private void StartJobRestore(long jobId)
-    {
-        logger?.LogInformation("Restoring job {JobId}", jobId);
-
-        _ = PerformJobRestore(jobId);
-    }
-
     private void StartMediaRestore(long configId)
     {
         logger?.LogInformation("Restoring media config {Id}", configId);
 
         _ = PerformMediaRestore(configId);
-    }
-
-    private async Task LoadJobs()
-    {
-        if (databaseService == null)
-            return;
-
-        try
-        {
-        }
-        catch (Exception e)
-        {
-            logger?.LogError(e, "Failed to load jobs");
-            windowService?.ShowErrorWindow("Failed to load jobs", e);
-        }
-    }
-
-    private async Task PerformJobRestore(long jobId)
-    {
-        if (databaseService == null)
-            return;
-
-        try
-        {
-        }
-        catch (Exception e)
-        {
-            logger?.LogError(e, "Failed to restore job {JobId}", jobId);
-            windowService?.ShowErrorWindow($"Failed to restore job {jobId}", e);
-        }
     }
 
     private async Task LoadMedia()

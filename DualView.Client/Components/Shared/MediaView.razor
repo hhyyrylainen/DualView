@@ -1,0 +1,185 @@
+@* Shows an image or a video in full size with zooming and panning. Fills the element it is in. *@
+@implements IAsyncDisposable
+@inject ScriptLoader Scripts
+
+<div class="media-view @(OnImageClicked.HasDelegate ? "clickable" : null)" @ref="container">
+    @if (Url == null)
+    {
+        <p class="view-message text-secondary">No image loaded</p>
+    }
+    else if (failed)
+    {
+        <div class="view-message">
+            <p>
+                The browser can't show this file@(FormatName != null ? $" ({FormatName})" : null). It may be in a format
+                that the browser doesn't support, or the file is missing from the server.
+            </p>
+            <a class="btn btn-primary" href="@Url" download="@(Name ?? "media")">Download</a>
+        </div>
+    }
+    else
+    {
+        <div class="view-stage">
+            @if (IsVideo)
+            {
+                <video @key="@("video")" class="view-content" src="@Url" autoplay loop muted playsinline
+                       controls="@(!OnImageClicked.HasDelegate)"></video>
+            }
+            else
+            {
+                <img @key="@("image")" class="view-content" src="@Url" alt="@Name" draggable="false"/>
+            }
+
+            @if (Overlay != null && size is { } imageSize)
+            {
+                <svg class="view-overlay" viewBox="0 0 @imageSize.Width @imageSize.Height" aria-hidden="true">
+                    @Overlay
+                </svg>
+            }
+        </div>
+        @if (ShowCrosshair)
+        {
+            <div class="crosshair crosshair-horizontal"></div>
+            <div class="crosshair crosshair-vertical"></div>
+        }
+    }
+</div>
+
+@code {
+    private ElementReference container;
+    private ScriptModule? module;
+    private ScriptModule? controller;
+    private DotNetObjectReference<MediaView>? self;
+
+    private string? lastUrl;
+    private string? shownViewKey;
+    private bool failed;
+    private (int Width, int Height)? size;
+
+    /// <summary>
+    ///   Address of the full size file
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public string? Url { get; set; }
+
+    [Parameter]
+    public MediaType? Type { get; set; }
+
+    [Parameter]
+    public string? Name { get; set; }
+
+    /// <summary>
+    ///   Zoom and position are reset when this changes. By default, this is the address. Set to something else to keep
+    ///   the position when the address changes, for example when showing another version of the same image.
+    /// </summary>
+    [Parameter]
+    public string? ViewKey { get; set; }
+
+    /// <summary>
+    ///   Called when the file is loaded with its size in pixels, or with null if it can't be shown
+    /// </summary>
+    [Parameter]
+    public EventCallback<(int Width, int Height)?> OnLoaded { get; set; }
+
+    /// <summary>
+    ///   Called when the image is clicked, the position is in pixels of the image. Clicks slightly outside the image are
+    ///   moved to its edge.
+    /// </summary>
+    [Parameter]
+    public EventCallback<(int X, int Y)> OnImageClicked { get; set; }
+
+    /// <summary>
+    ///   SVG elements to show on top of the image. The coordinates are pixels of the image.
+    /// </summary>
+    [Parameter]
+    public RenderFragment? Overlay { get; set; }
+
+    /// <summary>
+    ///   Shows lines that follow the mouse
+    /// </summary>
+    [Parameter]
+    public bool ShowCrosshair { get; set; }
+
+    private bool IsVideo => Type is { } type && !type.IsImage();
+    private string? FormatName => Type?.ToString().ToUpperInvariant();
+
+    /// <summary>
+    ///   Shows the whole image again
+    /// </summary>
+    public async Task ResetViewAsync()
+    {
+        if (controller != null)
+            await controller.InvokeVoidAsync("reset");
+    }
+
+    [JSInvokable]
+    public async Task OnContentLoaded(string url, int width, int height)
+    {
+        if (url != Url)
+            return;
+
+        size = (width, height);
+        StateHasChanged();
+        await OnLoaded.InvokeAsync(size);
+    }
+
+    [JSInvokable]
+    public async Task OnContentFailed(string url)
+    {
+        if (url != Url)
+            return;
+
+        failed = true;
+        size = null;
+        StateHasChanged();
+        await OnLoaded.InvokeAsync(null);
+    }
+
+    [JSInvokable]
+    public Task OnClicked(int x, int y)
+    {
+        return OnImageClicked.InvokeAsync((x, y));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (controller != null)
+        {
+            await controller.InvokeVoidAsync("dispose");
+            await controller.DisposeAsync();
+        }
+
+        if (module != null)
+            await module.DisposeAsync();
+
+        self?.Dispose();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (Url == lastUrl)
+            return;
+
+        lastUrl = Url;
+        failed = false;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            self = DotNetObjectReference.Create(this);
+            module = Scripts.Get("./Components/Shared/MediaView.razor.js");
+            controller = module.GetObject("createView", container, self);
+            await controller.InvokeVoidAsync("update");
+        }
+
+        var viewKey = ViewKey ?? Url;
+        if (shownViewKey != viewKey)
+        {
+            shownViewKey = viewKey;
+            await ResetViewAsync();
+        }
+    }
+}

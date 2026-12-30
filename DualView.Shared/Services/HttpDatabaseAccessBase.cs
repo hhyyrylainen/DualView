@@ -35,13 +35,13 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     public async Task SaveDualViewSettingsAsync(DualViewSettings settings)
     {
         var response = await HttpClient.PutAsJsonAsync($"api/v1/runnerSettings/{settings.Id}", settings);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task AddNewDualViewSettingsAsync(DualViewSettings settings)
     {
         var response = await HttpClient.PostAsJsonAsync("api/v1/runnerSettings", settings);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
 
         var id = int.Parse(await response.Content.ReadAsStringAsync());
         settings.Id = id;
@@ -55,7 +55,7 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     public async Task SaveAppSettingsAsync(DualViewSettings settings)
     {
         var response = await HttpClient.PutAsJsonAsync("api/v1/settings", settings);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<List<MediaFolderInfo>> GetMediaFoldersAsync(long? limitToParent = null)
@@ -74,14 +74,14 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     public async Task RenameMediaFolder(long folderId, string folderName)
     {
         var response = await HttpClient.PutAsJsonAsync($"api/v1/mediaFolder/{folderId}/rename", folderName);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task SetCollectionImageGroupSizeAsync(long collectionId, int imageGroupSize)
     {
         var response = await HttpClient.PutAsJsonAsync($"api/v1/collection/{collectionId}/imageGroupSize",
             imageGroupSize);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<MediaFolderDTO?> GetMediaFolderAsync(long id)
@@ -190,7 +190,7 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     public async Task<MediaFileDTO> CreateMediaFileAsync(MediaFileDTO mediaFile, long collectionId)
     {
         var response = await HttpClient.PostAsJsonAsync($"api/v1/media?collectionId={collectionId}", mediaFile);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
 
         return await response.Content.ReadFromJsonAsync<MediaFileDTO>() ??
                throw new Exception("Failed to read media create response");
@@ -199,13 +199,13 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     public async Task SaveMediaFileAsync(MediaFileDTO media)
     {
         var response = await HttpClient.PutAsJsonAsync($"api/v1/media/{media.Id}", media);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<bool> SetMediaKeepStatusAsync(long mediaId, bool keep)
     {
         var response = await HttpClient.PostAsync($"api/v1/media/{mediaId}/keepStatus?keep={keep}", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
 
         return response.StatusCode == HttpStatusCode.Created;
     }
@@ -213,7 +213,7 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     public async Task<bool> IsMediaSafeToDeleteAsync(long mediaId)
     {
         var response = await HttpClient.GetAsync($"api/v1/media/{mediaId}/safeToDelete");
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
 
         return await response.Content.ReadFromJsonAsync<bool>();
     }
@@ -221,14 +221,14 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     public async Task DeleteMediaAsync(long mediaId)
     {
         var response = await HttpClient.DeleteAsync($"api/v1/media/{mediaId}");
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<long> CreateMediaFolder(string folderName, long parentId)
     {
         var response = await HttpClient.PostAsJsonAsync("api/v1/mediaFolder",
             new CreateFolderRequest(folderName) { ParentFolderId = parentId });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         var idString = await response.Content.ReadAsStringAsync();
         return long.Parse(idString);
     }
@@ -236,7 +236,7 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     public async Task<long> CreateCollection(string collectionName, long folderId)
     {
         var response = await HttpClient.PostAsJsonAsync($"api/v1/mediaFolder/{folderId}/collections", collectionName);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         var idString = await response.Content.ReadAsStringAsync();
         return long.Parse(idString);
     }
@@ -244,31 +244,31 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     public async Task RenameCollection(long collectionId, string collectionName)
     {
         var response = await HttpClient.PutAsJsonAsync($"api/v1/collection/{collectionId}/rename", collectionName);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task AddCollectionToFolder(long collectionId, long folderId)
     {
         var response = await HttpClient.PostAsync($"api/v1/collection/{collectionId}/addToFolder/{folderId}", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task AddFolderToFolder(long folderId, long parentFolderId)
     {
         var response = await HttpClient.PostAsync($"api/v1/mediaFolder/{folderId}/addToFolder/{parentFolderId}", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task RemoveCollectionFromFolder(long collectionId, long folderId)
     {
         var response = await HttpClient.DeleteAsync($"api/v1/collection/{collectionId}/removeFromFolder/{folderId}");
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task RemoveFolderFromFolder(long folderId, long parentFolderId)
     {
         var response = await HttpClient.DeleteAsync($"api/v1/mediaFolder/{folderId}/removeFromFolder/{parentFolderId}");
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task AddMediaToCollection(List<long> mediaIds, long collectionId, int firstSequenceNumber,
@@ -281,7 +281,7 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
                 FirstSequenceNumber = firstSequenceNumber,
                 SequenceNumbers = sequenceNumbers,
             });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task RemoveMediaFromCollection(long mediaId, long collectionId)
@@ -318,7 +318,7 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     {
         var response =
             await HttpClient.PostAsJsonAsync($"api/v1/collection/{collectionId}/previewRemoveMedia", mediaIds);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return await response.Content.ReadFromJsonAsync<CollectionMediaRemovalPreview>() ??
                throw new Exception("Failed to read collection removal preview");
     }
@@ -336,7 +336,7 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     public async Task UndoCollectionMediaRemovalAsync(CollectionMediaRemovalResult removal)
     {
         var response = await HttpClient.PostAsJsonAsync("api/v1/collection/undoRemoveMedia", removal);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<int> GetCollectionOrphanedMediaCountAsync(long collectionId)
@@ -347,7 +347,7 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     public async Task<CollectionMediaRemovalResult> DeleteCollectionAndImagesAsync(long collectionId)
     {
         var response = await HttpClient.PostAsync($"api/v1/collection/{collectionId}/deleteAndImages", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return await response.Content.ReadFromJsonAsync<CollectionMediaRemovalResult>() ??
                throw new Exception("Failed to read collection deletion result");
     }
@@ -355,13 +355,13 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     public async Task ReorderCollection(long collectionId, List<long> newImageOrderIds)
     {
         var response = await HttpClient.PostAsJsonAsync($"api/v1/collection/{collectionId}/reorder", newImageOrderIds);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task ReorderCollectionPageAsync(long collectionId, CollectionReorderRequest request)
     {
         var response = await HttpClient.PostAsJsonAsync($"api/v1/collection/{collectionId}/reorderPage", request);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<List<MediaFileDTO>> GetDeletedMediaAsync(int limit, int offset = 0)
@@ -386,49 +386,49 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     public async Task RestoreMediaAsync(long mediaId)
     {
         var response = await HttpClient.PostAsync($"api/v1/media/{mediaId}/restore", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task PurgeMediaAsync(long mediaId)
     {
         var response = await HttpClient.PostAsync($"api/v1/media/{mediaId}/purge", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task DeleteMediaFolderAsync(long folderId)
     {
         var response = await HttpClient.DeleteAsync($"api/v1/mediaFolder/{folderId}");
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task RestoreMediaFolderAsync(long folderId)
     {
         var response = await HttpClient.PostAsync($"api/v1/mediaFolder/{folderId}/restore", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task PurgeMediaFolderAsync(long folderId)
     {
         var response = await HttpClient.PostAsync($"api/v1/mediaFolder/{folderId}/purge", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task DeleteCollectionAsync(long collectionId)
     {
         var response = await HttpClient.DeleteAsync($"api/v1/collection/{collectionId}");
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task RestoreCollectionAsync(long collectionId)
     {
         var response = await HttpClient.PostAsync($"api/v1/collection/{collectionId}/restore", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task PurgeCollectionAsync(long collectionId)
     {
         var response = await HttpClient.PostAsync($"api/v1/collection/{collectionId}/purge", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<ConfiguredMediaDTO?> GetConfiguredMediaAsync(long mediaConfigId, bool isView = true)
@@ -507,13 +507,13 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     {
         var response = await HttpClient.PostAsync(
             $"api/v1/uploadSection/{sectionId}/addMedia?mediaId={mediaId}&index={index}", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task AddMediaToActiveUploadSectionAsync(List<long> mediaIds)
     {
         var response = await HttpClient.PostAsJsonAsync("api/v1/uploadSection/active/addMedia", mediaIds);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<int> GetNextUploadSectionIndexAsync(long sectionId)
@@ -525,7 +525,7 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     {
         var response =
             await HttpClient.PostAsync($"api/v1/media/{mediaId}/temporaryStatus?isTemporary={isTemporary}", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<List<UploadSectionDTO>> GetUploadSectionsAsync()
@@ -546,7 +546,7 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     public async Task<UploadSectionDTO> CloneUploadSectionAsync(long sectionId)
     {
         var response = await HttpClient.PostAsync($"api/v1/uploadSection/{sectionId}/clone", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return await response.Content.ReadFromJsonAsync<UploadSectionDTO>() ??
                throw new Exception("Couldn't get cloned section");
     }
@@ -555,7 +555,7 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     {
         var response = await HttpClient.PostAsync(
             $"api/v1/uploadSection/getOrCreate?name={Uri.EscapeDataString(name ?? string.Empty)}", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         var id = await response.Content.ReadFromJsonAsync<long>();
         return (await GetUploadSectionAsync(id)) ?? throw new Exception("Couldn't get just created section");
     }
@@ -563,33 +563,33 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     public async Task SaveUploadSectionAsync(UploadSectionDTO section)
     {
         var response = await HttpClient.PutAsJsonAsync($"api/v1/uploadSection/{section.Id}", section);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task DeleteUploadSectionAsync(long sectionId)
     {
         var response = await HttpClient.DeleteAsync($"api/v1/uploadSection/{sectionId}");
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task RemoveMediaFromUploadSectionAsync(long sectionId, List<long> mediaIds)
     {
         var response = await HttpClient.PostAsJsonAsync($"api/v1/uploadSection/{sectionId}/removeMedia",
             new UploadSectionMediaRequest { MediaIds = mediaIds });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task ReorderUploadSectionAsync(long sectionId, List<long> mediaIds)
     {
         var response = await HttpClient.PostAsJsonAsync($"api/v1/uploadSection/{sectionId}/reorder",
             new UploadSectionMediaRequest { MediaIds = mediaIds });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task SetUploadSectionActiveAsync(long? sectionId)
     {
         var response = await HttpClient.PostAsJsonAsync("api/v1/uploadSection/active", sectionId);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<UploadSectionImportResultDTO> ImportUploadSectionAsync(long sectionId, List<long>? mediaIds)
@@ -610,7 +610,7 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     {
         var response =
             await HttpClient.PostAsJsonAsync("api/v1/tag", new CreateTagRequest { Name = name, Category = category });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return long.Parse(await response.Content.ReadAsStringAsync());
     }
 
@@ -620,20 +620,20 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
         var response = await HttpClient.PutAsJsonAsync($"api/v1/tag/{id}",
             new UpdateTagRequest
                 { Name = name, Description = description, Category = category, ExampleMediaId = exampleMediaId });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task DeleteTagAsync(long id)
     {
         var response = await HttpClient.DeleteAsync($"api/v1/tag/{id}");
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task MergeTagAsync(long id, long targetTagId)
     {
         var response = await HttpClient.PostAsJsonAsync($"api/v1/tag/{id}/merge",
             new MergeTagRequest { TargetTagId = targetTagId });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<List<TagDTO>> GetAllTagsAsync()
@@ -675,7 +675,7 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     {
         var response =
             await HttpClient.PostAsJsonAsync("api/v1/tagModifier", new CreateModifierRequest { Name = name });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return long.Parse(await response.Content.ReadAsStringAsync());
     }
 
@@ -683,13 +683,13 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     {
         var response = await HttpClient.PutAsJsonAsync($"api/v1/tagModifier/{id}",
             new UpdateModifierRequest { Name = name, Description = description });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task DeleteTagModifierAsync(long id)
     {
         var response = await HttpClient.DeleteAsync($"api/v1/tagModifier/{id}");
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<List<string>> GetTagAliasesAsync(long tagId)
@@ -729,42 +729,42 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     {
         var response = await HttpClient.PostAsJsonAsync("api/v1/tagSuperAlias",
             new CreateTagSuperAliasRequest { Alias = alias, Expanded = expanded });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task UpdateTagSuperAliasAsync(string originalAlias, string alias, string expanded)
     {
         var response = await HttpClient.PutAsJsonAsync(
-            $"api/v1/tagSuperAlias/{Uri.EscapeDataString(originalAlias)}",
+            $"api/v1/tagSuperAlias?originalAlias={Uri.EscapeDataString(originalAlias)}",
             new UpdateTagSuperAliasRequest { Alias = alias, Expanded = expanded });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task CreateTagAliasAsync(long tagId, string alias)
     {
         var response =
             await HttpClient.PostAsJsonAsync($"api/v1/tag/{tagId}/alias", new CreateTagAliasRequest { Alias = alias });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task DeleteTagAliasAsync(long tagId, string alias)
     {
         var response =
             await HttpClient.DeleteAsync($"api/v1/tag/{tagId}/alias?alias={UrlEncoder.Default.Encode(alias)}");
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task AddTagImplicationAsync(long tagId, long impliedTagId)
     {
         var response = await HttpClient.PostAsJsonAsync($"api/v1/tag/{tagId}/imply",
             new AddImplicationRequest { ImpliedTagId = impliedTagId });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task RemoveTagImplicationAsync(long tagId, long impliedTagId)
     {
         var response = await HttpClient.DeleteAsync($"api/v1/tag/{tagId}/imply/{impliedTagId}");
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     // Applied Tags
@@ -777,7 +777,7 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
                 TagId = tagId, ModifierIds = modifierIds, CombinedWithAppliedTagId = combinedWithAppliedTagId,
                 CombineWord = combineWord
             });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return long.Parse(await response.Content.ReadAsStringAsync());
     }
 
@@ -785,7 +785,7 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     {
         var response = await HttpClient.PostAsJsonAsync($"api/v1/media/{mediaId}/appliedTag",
             new AddAppliedTagRequest { ParsedTag = appliedTag });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return long.Parse(await response.Content.ReadAsStringAsync());
     }
 
@@ -793,13 +793,13 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     {
         var response = await HttpClient.PostAsJsonAsync("api/v1/media/appliedTag/bulk",
             new AddParsedAppliedTagsToMediaRequest { MediaIds = mediaIds, AppliedTags = appliedTags });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task RemoveAppliedTagFromMediaAsync(long mediaId, long appliedTagId)
     {
         var response = await HttpClient.DeleteAsync($"api/v1/media/{mediaId}/appliedTag/{appliedTagId}");
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<long> AddAppliedTagToCollectionAsync(long collectionId, long tagId, List<long>? modifierIds,
@@ -811,7 +811,7 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
                 TagId = tagId, ModifierIds = modifierIds, CombinedWithAppliedTagId = combinedWithAppliedTagId,
                 CombineWord = combineWord
             });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return long.Parse(await response.Content.ReadAsStringAsync());
     }
 
@@ -819,14 +819,14 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     {
         var response = await HttpClient.PostAsJsonAsync($"api/v1/collection/{collectionId}/appliedTag",
             new AddAppliedTagRequest { ParsedTag = appliedTag });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return long.Parse(await response.Content.ReadAsStringAsync());
     }
 
     public async Task RemoveAppliedTagFromCollectionAsync(long collectionId, long appliedTagId)
     {
         var response = await HttpClient.DeleteAsync($"api/v1/collection/{collectionId}/appliedTag/{appliedTagId}");
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<List<AppliedTagDTO>> GetMediaAppliedTagsAsync(long mediaId)
@@ -863,7 +863,7 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
                 TagId = tagId, ModifierIds = modifierIds,
                 CombinedWithAppliedTagId = combinedWithAppliedTagId, CombineWord = combineWord
             });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return long.Parse(await response.Content.ReadAsStringAsync());
     }
 
@@ -871,14 +871,14 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     {
         var response = await HttpClient.PostAsJsonAsync($"api/v1/uploadSection/{sectionId}/appliedTag",
             new AddAppliedTagRequest { ParsedTag = appliedTag });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return long.Parse(await response.Content.ReadAsStringAsync());
     }
 
     public async Task RemoveAppliedTagFromUploadSectionAsync(long sectionId, long appliedTagId)
     {
         var response = await HttpClient.DeleteAsync($"api/v1/uploadSection/{sectionId}/appliedTag/{appliedTagId}");
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     // Import & Galleries
@@ -890,7 +890,7 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     public async Task<long> CreateDownloadGalleryAsync(string galleryUrl)
     {
         var response = await HttpClient.PostAsJsonAsync("api/v1/downloadGallery", new { galleryUrl });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
         return long.Parse(await response.Content.ReadAsStringAsync());
     }
 
@@ -899,13 +899,13 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     {
         var response = await HttpClient.PutAsJsonAsync($"api/v1/downloadGallery/{id}",
             new { targetPath, galleryName, isDownloaded, tagsString });
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task DeleteDownloadGalleryAsync(long id)
     {
         var response = await HttpClient.DeleteAsync($"api/v1/downloadGallery/{id}");
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<List<DownloadGalleryDTO>> GetAllDownloadGalleriesAsync()
@@ -938,14 +938,14 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     {
         using var response = await HttpClient.PostAsJsonAsync($"api/v1/scannedCollection/media/{mediaId}/selection",
             selected);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task SetScannedCollectionMediaSelectionAsync(long collectionId, bool selected)
     {
         using var response = await HttpClient.PostAsJsonAsync($"api/v1/scannedCollection/{collectionId}/selection",
             selected);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task<List<MissingTagDTO>> GetMissingTagsAsync()
@@ -956,12 +956,12 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
     public async Task AddIgnoredTagAsync(string tag)
     {
         var response = await HttpClient.PostAsJsonAsync("api/v1/missingTag/ignore", tag);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 
     public async Task ClearIgnoredTagsAsync()
     {
         var response = await HttpClient.PostAsync("api/v1/missingTag/resetIgnored", null);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessStatusCodeWithDescriptionAsync(response);
     }
 }

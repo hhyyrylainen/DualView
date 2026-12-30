@@ -1,0 +1,186 @@
+@page "/development/components"
+@inherits LiveComponentBase
+@inject ViewerService Viewer
+@inject ClipboardService Clipboard
+
+@* Used by the browser tests to try the common components in ways that are hard to reach on the real pages. Not included in
+   release builds. *@
+
+<PageTitle>DualView - Component Test</PageTitle>
+
+<div class="p-2">
+    <h1 class="h5">Component test</h1>
+    <p>Last event: <output id="last-event">@lastEvent</output></p>
+    <p>Selected: <output id="selected-count">@selection.Count</output></p>
+
+    <div class="d-flex flex-wrap gap-2 mb-2">
+        <button class="btn btn-secondary btn-sm" @onclick="ShowError">Error</button>
+        <button class="btn btn-secondary btn-sm" @onclick="@(() => Dialogs.ShowNotice("Some text"))">Notice</button>
+        <button class="btn btn-secondary btn-sm" @onclick="AskConfirmation">Confirmation</button>
+        <button class="btn btn-secondary btn-sm" @onclick="AskText">Text input</button>
+        <button class="btn btn-secondary btn-sm" @onclick="@(() => Clipboard.CopyAsync("copied text"))">Copy</button>
+        <button class="btn btn-secondary btn-sm" @onclick="StartOperation">Operation</button>
+        <button class="btn btn-secondary btn-sm" @onclick="() => selection.SelectAll(items)">Select all</button>
+        <button class="btn btn-secondary btn-sm" @onclick="selection.Clear">Deselect all</button>
+        <button class="btn btn-secondary btn-sm" @onclick="EditTags">Tags of selected</button>
+        <MenuButton Text="Test menu">
+            <MenuItem OnClick="@(() => lastEvent = "menu 1")">First</MenuItem>
+            <MenuItem OnClick="@(() => lastEvent = "menu 2")">Second</MenuItem>
+            <MenuItem Disabled="true">Disabled</MenuItem>
+        </MenuButton>
+    </div>
+
+    <div class="d-flex gap-2 mb-2">
+        <div class="flex-fill">
+            <DebouncedInput Value="@typed" ValueChanged="@(t => lastEvent = $"typed {typed = t}")"
+                            aria-label="Debounced"/>
+        </div>
+        <AutocompleteInput Search="Search" aria-label="Autocomplete"
+                           OnEnter="@(t => lastEvent = $"entered {t}")"
+                           OnSuggestionSelected="@(t => lastEvent = $"selected {t}")"/>
+    </div>
+
+    <div class="d-flex gap-2" style="height: 30rem">
+        <div class="flex-fill" style="flex-basis: 60%">
+            <MediaGrid Items="items" Selection="selection" RangeMode="RangeSelectionMode.Bidirectional" Label="First"
+                       DragGroup="test" DragTag="@("first")" OnDrop="d => HandleDrop(d, items, true)" OnOpen="Open">
+                <AfterItem Context="item">
+                    @if (item == items[1])
+                    {
+                        <span class="bg-warning position-absolute top-0 h-100" style="right: -0.45rem; width: 4px"></span>
+                    }
+                </AfterItem>
+            </MediaGrid>
+        </div>
+        <div class="flex-fill" style="flex-basis: 30%">
+            <MediaGrid Items="otherItems" Selection="otherSelection" DragGroup="test" DragTag="@("second")"
+                       OnDrop="d => HandleDrop(d, otherItems, false)" Label="Second"/>
+        </div>
+    </div>
+</div>
+
+@code {
+    private readonly GridSelection selection = new();
+    private readonly GridSelection otherSelection = new();
+
+    private List<MediaItem> items = [];
+    private List<MediaItem> otherItems = [];
+    private string lastEvent = string.Empty;
+    private string typed = string.Empty;
+
+    [SupplyParameterFromQuery(Name = "collection")]
+    public long CollectionId { get; set; }
+
+    /// <summary>
+    ///   Number of items to show. The images are repeated if the collection doesn't have this many.
+    /// </summary>
+    [SupplyParameterFromQuery(Name = "count")]
+    public int? Count { get; set; }
+
+    protected override void Subscribe()
+    {
+        selection.OnChanged += StateHasChanged;
+    }
+
+    protected override void Unsubscribe()
+    {
+        selection.OnChanged -= StateHasChanged;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var media = (await Database.GetCollectionContents(CollectionId)).Select(MediaItem.From).ToList();
+
+        items = Count is { } count
+            ? Enumerable.Range(0, count).Select(i => media[i % media.Count] with
+            {
+                Id = i + 1, Name = $"Repeated {i + 1}.png",
+            }).ToList()
+            : media;
+    }
+
+    private void HandleDrop(GridDrop drop, List<MediaItem> target, bool isFirst)
+    {
+        lastEvent = $"{drop.SourceTag} to {(isFirst ? "first" : "second")} at {drop.Index}: " +
+            $"{string.Join(", ", drop.Items.Select(i => i.Name))}{(drop.Copy ? " (copy)" : null)}";
+
+        var source = Equals(drop.SourceTag, "first") ? items : otherItems;
+
+        List<MediaItem> result;
+        if (drop.IsSameGrid)
+        {
+            result = ListOrderUtils.MoveItems(target, drop.Items.Contains, drop.Index).ToList();
+        }
+        else
+        {
+            result = target.ToList();
+            result.InsertRange(drop.Index, drop.Items);
+
+            if (!drop.Copy)
+            {
+                var remaining = source.Except(drop.Items).ToList();
+                if (isFirst)
+                {
+                    otherItems = remaining;
+                }
+                else
+                {
+                    items = remaining;
+                }
+            }
+        }
+
+        if (isFirst)
+        {
+            items = result;
+        }
+        else
+        {
+            otherItems = result;
+        }
+    }
+
+    private void Open(MediaItem item)
+    {
+        lastEvent = $"opened {item.Name}";
+        Viewer.Show(item, new ListBrowse(() => items, selection));
+    }
+
+    private void ShowError()
+    {
+        Dialogs.ShowError("Test failed", new InvalidOperationException("Reason of the failure"));
+    }
+
+    private async Task AskConfirmation()
+    {
+        lastEvent = $"answer {await Dialogs.ShowConfirmation("Question", "Is this good?", true) switch
+        {
+            true => "yes",
+            false => "no",
+            _ => "cancel",
+        }}";
+    }
+
+    private async Task AskText()
+    {
+        var result = await Dialogs.ShowTextInput("Write", "Write good", "bad",
+            text => Task.FromResult(text == "good" ? null : "Not good"));
+        lastEvent = $"text {result ?? "canceled"}";
+    }
+
+    private async Task StartOperation()
+    {
+        var result = await OperationDialog.ShowAsync(Dialogs, "Checking", await BackendAPI.StartImageExistCheck());
+        lastEvent = $"operation completed {result?.Completed}";
+    }
+
+    private void EditTags()
+    {
+        TagEditorDialog.ShowForMedia(Dialogs, selection.GetInOrder(items));
+    }
+
+    private Task<List<string>> Search(string text)
+    {
+        return Task.FromResult(new List<string> { $"{text} one", $"{text} two" });
+    }
+}

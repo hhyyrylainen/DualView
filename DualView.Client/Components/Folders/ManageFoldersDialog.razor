@@ -1,0 +1,157 @@
+@* Selects the folders a collection or a folder is in *@
+@inherits LiveComponentBase
+
+<h3 class="h6">Current folders for this @ItemTypeName:</h3>
+
+@if (existing == null)
+{
+    <LoadingSpinner/>
+}
+else
+{
+    <ul class="list-group mb-3">
+        @foreach (var folder in existing)
+        {
+            <li class="list-group-item d-flex justify-content-between gap-3">
+                <span class="text-break">@folder.Path</span>
+                <label class="text-nowrap">
+                    <input type="checkbox" class="form-check-input" @bind="folder.Keep"/>
+                    Keep In Folder
+                </label>
+            </li>
+        }
+    </ul>
+}
+
+<h3 class="h6">Choose a folder to add this @ItemTypeName to:</h3>
+<div class="manage-picker">
+    <FolderPicker @bind-Path="newFolder"/>
+</div>
+
+<label class="mt-2">
+    <input type="checkbox" class="form-check-input" @bind="addToRoot"/>
+    Add to root
+</label>
+
+<div class="dialog-buttons mt-3">
+    <button type="button" class="btn btn-primary" disabled="@(existing == null || applying)" @onclick="Apply">
+        Apply
+    </button>
+    <button type="button" class="btn btn-outline-secondary" disabled="@applying" @onclick="() => Dialog.Close()">
+        Cancel
+    </button>
+</div>
+
+@code {
+    private const string RootPath = "/";
+
+    private List<ExistingFolder>? existing;
+    private string newFolder = RootPath;
+    private bool addToRoot;
+    private bool applying;
+
+    [CascadingParameter]
+    public required DialogReference Dialog { get; set; }
+
+    /// <summary>
+    ///   A collection or a folder
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public required MediaItem Item { get; set; }
+
+    private bool IsCollection => Item.Type == MediaItemType.Collection;
+    private string ItemTypeName => IsCollection ? "collection" : "folder";
+
+    public static DialogReference Show(IDialogService dialogs, MediaItem item)
+    {
+        if (item.Type is not (MediaItemType.Collection or MediaItemType.Folder))
+            throw new ArgumentException("Only collections and folders can be in folders");
+
+        return dialogs.Show<ManageFoldersDialog>($"Manage Folders of {item.Name}",
+            new Dictionary<string, object?> { [nameof(Item)] = item }, DialogSize.Large);
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await TryAsync("Failed to load media folders", async () =>
+        {
+            var paths = IsCollection
+                ? await Database.GetCollectionFolderPaths(Item.Id)
+                : await Database.GetFolderParentFolderPaths(Item.Id);
+            existing = paths.Select(p => new ExistingFolder(p.Id, p.Path)).ToList();
+        });
+    }
+
+    private async Task Apply()
+    {
+        applying = true;
+        Dialog.CanBeCanceled = false;
+
+        var success = await TryAsync("Failed to apply folder changes", async () =>
+        {
+            // Added first, as the server puts items without any folders to the root folder
+            var addedFolder = await AddToChosenFolder();
+
+            foreach (var folder in existing!.Where(f => !f.Keep && f.Id != addedFolder).ToList())
+            {
+                if (IsCollection)
+                {
+                    await Database.RemoveCollectionFromFolder(Item.Id, folder.Id);
+                }
+                else
+                {
+                    await Database.RemoveFolderFromFolder(Item.Id, folder.Id);
+                }
+
+                // Trying again after an error shouldn't do this again
+                existing!.Remove(folder);
+            }
+        });
+
+        applying = false;
+        Dialog.CanBeCanceled = true;
+
+        if (success)
+            Dialog.Close(true);
+    }
+
+    /// <returns>ID of the folder or null if there is nothing to add to</returns>
+    private async Task<long?> AddToChosenFolder()
+    {
+        long folderId;
+
+        if (addToRoot)
+        {
+            folderId = MediaFolderInfo.RootFolderId;
+        }
+        else if (newFolder != RootPath)
+        {
+            var folder = await Requests.GetOrNullAsync(() => Database.GetMediaFolderFromPathAsync(newFolder)) ??
+                throw new InvalidOperationException("The selected folder could not be found.");
+            folderId = folder.Id;
+        }
+        else
+        {
+            return null;
+        }
+
+        if (IsCollection)
+        {
+            await Database.AddCollectionToFolder(Item.Id, folderId);
+        }
+        else
+        {
+            await Database.AddFolderToFolder(Item.Id, folderId);
+        }
+
+        return folderId;
+    }
+
+    private sealed class ExistingFolder(long id, string path)
+    {
+        public long Id { get; } = id;
+        public string Path { get; } = path;
+        public bool Keep { get; set; } = true;
+    }
+}

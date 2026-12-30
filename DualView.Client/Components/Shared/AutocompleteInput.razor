@@ -1,0 +1,214 @@
+@* A text field that shows suggestions below it. The arrow keys select a suggestion and enter accepts it. The browser's
+   default actions for these keys are blocked in app.js. *@
+@implements IAsyncDisposable
+@inject ScriptLoader Scripts
+
+<div class="autocomplete" @onfocusout="OnFocusLost">
+    <input class="form-control @CssClass" autocomplete="off" role="combobox" aria-autocomplete="list"
+           aria-expanded="@(ShowSuggestions ? "true" : "false")" aria-controls="@listId"
+           aria-activedescendant="@(highlighted >= 0 ? $"{listId}-{highlighted}" : null)"
+           value="@text" @oninput="OnInput" @onkeydown="OnKeyDown"
+           @ref="input" @attributes="Attributes"/>
+
+    @if (ShowSuggestions)
+    {
+        @* A popover isn't cut off by dialogs and other scrolling areas *@
+        <ul class="suggestions dropdown-menu" popover="manual" id="@listId" role="listbox" @ref="list">
+            @for (var i = 0; i < suggestions.Count; ++i)
+            {
+                var index = i;
+
+                @* The mouse down default is blocked to keep the focus in the text field *@
+                <li id="@($"{listId}-{index}")" role="option" aria-selected="@(index == highlighted ? "true" : "false")"
+                    class="dropdown-item @(index == highlighted ? "active" : null)"
+                    @onmousedown:preventDefault="true" @onmousedown="() => { }"
+                    @onclick="() => SelectSuggestion(suggestions[index])">
+                    @suggestions[index]
+                </li>
+            }
+        </ul>
+    }
+</div>
+
+@code {
+    private readonly string listId = $"suggestions-{Guid.NewGuid():N}";
+
+    private ElementReference input;
+    private ElementReference list;
+    private ScriptModule? module;
+    private string text = string.Empty;
+    private string? lastValue;
+    private IReadOnlyList<string> suggestions = [];
+    private int highlighted = -1;
+    private int searchVersion;
+    private bool open;
+    private bool listShown;
+    private bool disposed;
+
+    [Parameter]
+    public string? Value { get; set; }
+
+    /// <summary>
+    ///   Called immediately on each change of the text
+    /// </summary>
+    [Parameter]
+    public EventCallback<string> ValueChanged { get; set; }
+
+    /// <summary>
+    ///   Gets suggestions for a text. Only the results for the latest text are used.
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public required Func<string, Task<List<string>>> Search { get; set; }
+
+    /// <summary>
+    ///   Called when a suggestion is selected (after the value is changed to it)
+    /// </summary>
+    [Parameter]
+    public EventCallback<string> OnSuggestionSelected { get; set; }
+
+    /// <summary>
+    ///   Called when enter is pressed without a suggestion being highlighted
+    /// </summary>
+    [Parameter]
+    public EventCallback<string> OnEnter { get; set; }
+
+    /// <summary>
+    ///   Suggestions are only searched for when the text has at least this many characters
+    /// </summary>
+    [Parameter]
+    public int MinimumLength { get; set; } = 1;
+
+    [Parameter]
+    public int DelayMilliseconds { get; set; } = 150;
+
+    [Parameter]
+    public string? CssClass { get; set; }
+
+    [Parameter(CaptureUnmatchedValues = true)]
+    public Dictionary<string, object>? Attributes { get; set; }
+
+    private bool ShowSuggestions => open && suggestions.Count > 0;
+
+    public ValueTask FocusAsync()
+    {
+        return input.FocusAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        ++searchVersion;
+
+        if (module != null)
+            await module.DisposeAsync();
+    }
+
+    protected override void OnParametersSet()
+    {
+        // The current text is what the user sees, so it is only replaced if the value was really changed
+        if (Value == lastValue)
+            return;
+
+        lastValue = Value;
+        text = Value ?? string.Empty;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (ShowSuggestions == listShown)
+            return;
+
+        listShown = ShowSuggestions;
+
+        if (listShown)
+        {
+            module ??= Scripts.Get("./Components/Shared/AutocompleteInput.razor.js");
+            await module.InvokeVoidAsync("show", list, input);
+        }
+    }
+
+    private async Task OnInput(ChangeEventArgs e)
+    {
+        await ChangeText(e.Value as string ?? string.Empty);
+
+        var version = ++searchVersion;
+
+        if (text.Trim().Length < MinimumLength)
+        {
+            Close();
+            return;
+        }
+
+        await Task.Delay(DelayMilliseconds);
+
+        if (version != searchVersion)
+            return;
+
+        List<string> results;
+        try
+        {
+            results = await Search(text);
+        }
+        catch (Exception)
+        {
+            // Suggestions are not important enough to show an error for each typed character
+            results = [];
+        }
+
+        if (version != searchVersion || disposed)
+            return;
+
+        suggestions = results;
+        highlighted = -1;
+        open = true;
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case "ArrowDown" when ShowSuggestions:
+                highlighted = highlighted + 1 >= suggestions.Count ? -1 : highlighted + 1;
+                break;
+            case "ArrowUp" when ShowSuggestions:
+                highlighted = highlighted < 0 ? suggestions.Count - 1 : highlighted - 1;
+                break;
+            case "Escape":
+                Close();
+                break;
+            case "Enter" when ShowSuggestions && highlighted >= 0:
+                await SelectSuggestion(suggestions[highlighted]);
+                break;
+            case "Enter":
+                Close();
+                await OnEnter.InvokeAsync(text);
+                break;
+        }
+    }
+
+    private async Task SelectSuggestion(string suggestion)
+    {
+        Close();
+        await ChangeText(suggestion);
+        await OnSuggestionSelected.InvokeAsync(suggestion);
+    }
+
+    private async Task ChangeText(string newText)
+    {
+        text = newText;
+        await ValueChanged.InvokeAsync(newText);
+    }
+
+    private void OnFocusLost()
+    {
+        Close();
+    }
+
+    private void Close()
+    {
+        ++searchVersion;
+        open = false;
+        highlighted = -1;
+    }
+}

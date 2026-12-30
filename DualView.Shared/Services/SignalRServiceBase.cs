@@ -17,6 +17,9 @@ public abstract class SignalRServiceBase : ISignalRService
 
     public event Action<long>? OnMediaUpdated;
 
+    public event Action<long>? OnCollectionUpdated;
+    public event Action<long>? OnCollectionContentsUpdated;
+
     public event Action<long?>? OnUploadSectionActiveChanged;
     public event Action? OnUploadSectionsUpdated;
     public event Action<long>? OnUploadSectionUpdated;
@@ -33,6 +36,8 @@ public abstract class SignalRServiceBase : ISignalRService
 
     public abstract event Action<bool>? OnConnectionStatusChanged;
 
+    public event Action? OnConnectionRestored;
+
     protected readonly ILogger Logger;
 
     protected SignalRServiceBase(ILogger logger)
@@ -43,6 +48,31 @@ public abstract class SignalRServiceBase : ISignalRService
     public abstract bool IsConnected { get; }
 
     public abstract Task StartConnectionAsync();
+
+    protected void NotifyConnectionRestored()
+    {
+        NotifyListeners(OnConnectionRestored, l => l());
+    }
+
+    /// <summary>
+    ///   Calls all listeners of an event even if some of them fail. Used for the state of the connection, as a problem
+    ///   in a listener must not affect keeping the connection open.
+    /// </summary>
+    protected void NotifyListeners<T>(T? listeners, Action<T> call)
+        where T : Delegate
+    {
+        foreach (var listener in Delegate.EnumerateInvocationList(listeners))
+        {
+            try
+            {
+                call(listener);
+            }
+            catch (Exception e)
+            {
+                Logger.LogError(e, "Listener of connection state changes failed");
+            }
+        }
+    }
 
     protected void RegisterBaseListeners(HubConnection hubConnection)
     {
@@ -68,6 +98,18 @@ public abstract class SignalRServiceBase : ISignalRService
         {
             Logger.LogInformation("Received media update");
             OnMediaUpdated?.Invoke(id);
+        });
+
+        hubConnection.On(nameof(IDataHub.CollectionUpdated), (long id) =>
+        {
+            Logger.LogInformation("Received collection update");
+            OnCollectionUpdated?.Invoke(id);
+        });
+
+        hubConnection.On(nameof(IDataHub.CollectionContentsUpdated), (long id) =>
+        {
+            Logger.LogInformation("Received collection contents update");
+            OnCollectionContentsUpdated?.Invoke(id);
         });
 
         hubConnection.On(nameof(IDataHub.OperationStatusUpdated),

@@ -5,6 +5,7 @@ using DualView.GUI.Models;
 using DualView.GUI.Services;
 using DualView.Shared.Models.DTO;
 using DualView.Shared.Services;
+using DualView.Shared.Utils;
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -300,12 +301,6 @@ public class MediaEditorWindowViewModel : ViewModelBase, IDisposable, IRenderHoo
         // We got the end point (second click)
 
         var start = mouseCropStart.Value;
-        var end = point;
-
-        var x1 = (int)Math.Min(start.X, end.X);
-        var y1 = (int)Math.Min(start.Y, end.Y);
-        var x2 = (int)Math.Max(start.X, end.X);
-        var y2 = (int)Math.Max(start.Y, end.Y);
 
         mouseCropStart = null;
         mouseCropCurrent = null;
@@ -313,17 +308,13 @@ public class MediaEditorWindowViewModel : ViewModelBase, IDisposable, IRenderHoo
 
         if (ShownMedia?.MediaFile != null)
         {
-            var width = ShownMedia.MediaFile.Width;
-            var height = ShownMedia.MediaFile.Height;
+            var crop = CropUtils.FromCorners(start.X, start.Y, point.X, point.Y, ShownMedia.MediaFile.Width,
+                ShownMedia.MediaFile.Height);
 
-            CropLeft = Math.Clamp(x1, 0, width);
-            CropTop = Math.Clamp(y1, 0, height);
-
-            // A bit unusually in this app, the right crop is calculated from the full width, so if we remove some
-            // pixels from the left, then the right crop doesn't affect anything until that value, so we need to
-            // calculate a real crop value like this to get the expected result
-            CropRight = Math.Clamp(width - x2 + CropLeft, 0, width);
-            CropBottom = Math.Clamp(height - y2 + CropTop, 0, height);
+            CropLeft = crop.Left;
+            CropTop = crop.Top;
+            CropRight = crop.Right;
+            CropBottom = crop.Bottom;
         }
 
         MainMediaPreview.ForceRedraw();

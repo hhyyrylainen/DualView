@@ -1,5 +1,6 @@
 using System;
 using DualView.GUI.ViewModels;
+using DualView.Shared.Utils;
 using DualView.GUI.Controls;
 using Avalonia.Controls;
 using Avalonia;
@@ -65,12 +66,9 @@ public partial class MediaCollectionWindow : Window
             return;
 
         var itemIndex = viewModel.CollectionItems.IndexOf(item);
-        var startIndex = itemIndex - 1;
-        while (startIndex >= 0 && !viewModel.CollectionItems[startIndex].Selected)
-            --startIndex;
-
-        ++startIndex;
-        for (var index = startIndex; index <= itemIndex; ++index)
+        var (first, last) = SelectionRangeUtils.GetBackwardsRange(viewModel.CollectionItems.Count, itemIndex,
+            index => viewModel.CollectionItems[index].Selected);
+        for (var index = first; index <= last; ++index)
             viewModel.CollectionItems[index].Selected = true;
     }
 

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
         <TargetFramework>net11.0</TargetFramework>
@@ -31,6 +31,8 @@
     <ItemGroup>
       <ProjectReference Include="..\DualView.Client\DualView.Client.csproj" />
       <ProjectReference Include="..\DualView.Shared\DualView.Shared.csproj" />
+      <!-- The tests start this as a separate process, this is just to make sure that it is up to date -->
+      <ProjectReference Include="..\DualView.Server\DualView.Server.csproj" ReferenceOutputAssembly="false" />
     </ItemGroup>
 
 </Project>

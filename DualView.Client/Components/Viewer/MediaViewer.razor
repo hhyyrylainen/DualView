@@ -1,0 +1,505 @@
+@* The media viewer with its actions and browsing. Used by both the viewer page and the overlay on top of other pages. *@
+@inherits LiveComponentBase
+@implements IAsyncDisposable
+@inject ScriptLoader Scripts
+@inject MediaVersions Versions
+@inject ClipboardService Clipboard
+
+<div class="viewer" tabindex="-1" autofocus @ref="container">
+    <div class="viewer-bar" role="toolbar" aria-label="Viewer actions">
+        <MenuButton Text="File">
+            <MenuItem Href="@(status != null ? shown?.ContentUrl : null)" Download="@(status?.OriginalFileName)"
+                      Disabled="status == null">
+                Export...
+            </MenuItem>
+            <MenuItem OnClick="Refresh">Refresh</MenuItem>
+        </MenuButton>
+        <MenuButton Text="Image">
+            <MenuItem Href="@($"edit/{shown?.Id}")" Disabled="status == null">Edit This...</MenuItem>
+            <MenuItem OnClick="CopyId">Copy ID</MenuItem>
+            <MenuItem OnClick="SendToImport" Disabled="status == null">Send to import</MenuItem>
+            <MenuItem OnClick="ToggleDeleted" Disabled="status == null" Dangerous="!IsDeleted">
+                @(IsDeleted ? "Restore this" : "Delete this")
+            </MenuItem>
+        </MenuButton>
+        <MenuButton Text="View">
+            <MenuItem OnClick="() => view.ResetViewAsync()">Reset zoom</MenuItem>
+            <MenuItem OnClick="GoToFirst" Disabled="Browse == null">Go to first page</MenuItem>
+            <MenuItem OnClick="GoToLast" Disabled="Browse == null">Go to last page</MenuItem>
+        </MenuButton>
+        <MenuButton Text="Tools">
+            <MenuItem OnClick="EditTags" Disabled="status == null">Edit Tags</MenuItem>
+            <MenuItem OnClick="ShowInfo" Disabled="status == null">Get Info</MenuItem>
+            <MenuItem OnClick="RedetectType" Disabled="status?.MediaType.IsImage() != true">Redetect Type</MenuItem>
+        </MenuButton>
+
+        <span class="viewer-tags" title="@TagsText">@TagsText</span>
+
+        @if (status is { IsTemporary: true })
+        {
+            <span class="badge text-bg-warning" title="Use the importer to import this media to a collection to make it permanent; otherwise it will be deleted after a while">
+                TEMPORARY Import
+            </span>
+        }
+
+        @if (Browse?.Selection is { } selection && shown != null)
+        {
+            <label class="viewer-selected">
+                <input type="checkbox" class="form-check-input" checked="@selection.IsSelected(shown.Id)"
+                       @onchange="() => selection.Toggle(shown.Id)"/>
+                Selected
+            </label>
+        }
+
+        <span class="viewer-info">@ImageInfo</span>
+
+        @if (Browse != null)
+        {
+            <span class="viewer-browse">
+                <button type="button" class="btn btn-outline-secondary btn-sm" aria-label="Previous image"
+                        @onclick="() => MoveAsync(-1)">
+                    ←
+                </button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" aria-label="Next image"
+                        @onclick="() => MoveAsync(1)">
+                    →
+                </button>
+            </span>
+        }
+    </div>
+
+    <div class="viewer-content">
+        <MediaView @ref="view" Url="@contentUrl" ViewKey="@($"{shown?.Key} {refreshes}")" Type="@shown?.MediaType"
+                   Name="@shown?.Name" OnLoaded="OnLoaded"/>
+    </div>
+</div>
+
+@code {
+    private readonly SemaphoreSlim browseLock = new(1, 1);
+
+    private ElementReference container;
+    private MediaView view = null!;
+    private ScriptModule? module;
+    private ScriptModule? keyListener;
+    private DotNetObjectReference<MediaViewer>? self;
+
+    private MediaItem? shown;
+    private MediaItem? lastItemParameter;
+    private string? contentUrl;
+    private MediaFileDTO? status;
+    private string? mediaTags;
+    private (int Width, int Height)? size;
+    private bool loadFinished;
+    private (int Index, int Count)? position;
+    private int? previousBrowseIndex;
+    private int displayVersion;
+    private int statusVersion;
+    private int refreshes;
+    private IMediaBrowse? listenedBrowse;
+
+    /// <summary>
+    ///   The first item to show. After browsing the current item is reported with <see cref="OnItemChanged"/>.
+    /// </summary>
+    [Parameter]
+    [EditorRequired]
+    public required MediaItem Item { get; set; }
+
+    /// <summary>
+    ///   Allows moving to other items when set
+    /// </summary>
+    [Parameter]
+    public IMediaBrowse? Browse { get; set; }
+
+    [Parameter]
+    public EventCallback<MediaItem> OnItemChanged { get; set; }
+
+    /// <summary>
+    ///   Gets the name and position of the current item when it changes
+    /// </summary>
+    [Parameter]
+    public EventCallback<string> OnTitleChanged { get; set; }
+
+    private bool IsDeleted => status?.IsDeleted == true;
+    private string? TagsText => shown?.Type == MediaItemType.ScannedMedia ? shown.TagsText : mediaTags;
+
+    private string PositionText =>
+        position is { } browsePosition ? $" ({browsePosition.Index + 1} / {browsePosition.Count})" : string.Empty;
+
+    private string ImageInfo
+    {
+        get
+        {
+            if (IsDeleted)
+                return "DELETED";
+
+            if (size is { } imageSize)
+                return $"{imageSize.Width}x{imageSize.Height}{PositionText}";
+
+            return (loadFinished ? "No image loaded" : "Loading...") + PositionText;
+        }
+    }
+
+    [JSInvokable]
+    public Task OnKeyPressed(string key)
+    {
+        switch (key)
+        {
+            case "ArrowLeft":
+                return MoveAsync(-1);
+            case "ArrowRight":
+                return MoveAsync(1);
+            case " " when shown != null:
+                Browse?.Selection?.Toggle(shown.Id);
+                break;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Dispose();
+
+        if (keyListener != null)
+        {
+            await keyListener.InvokeVoidAsync("dispose");
+            await keyListener.DisposeAsync();
+        }
+
+        if (module != null)
+            await module.DisposeAsync();
+
+        self?.Dispose();
+    }
+
+    protected override void Subscribe()
+    {
+        SignalR.OnMediaUpdated += OnMediaUpdated;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnMediaUpdated -= OnMediaUpdated;
+    }
+
+    protected override void OnDispose()
+    {
+        ListenToSelection(null);
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (listenedBrowse != Browse)
+        {
+            previousBrowseIndex = null;
+            ListenToSelection(Browse);
+        }
+
+        // The parent may render again before it has handled a change to the shown item
+        if (Item == lastItemParameter)
+            return;
+
+        lastItemParameter = Item;
+
+        if (Item.Key != shown?.Key)
+            await ShowAsync(Item);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        self = DotNetObjectReference.Create(this);
+        module = Scripts.Get("./Components/Viewer/MediaViewer.razor.js");
+        keyListener = module.GetObject("listenToKeys", container, self);
+        await keyListener.InvokeVoidAsync("start");
+    }
+
+    protected override async Task RefreshAsync()
+    {
+        if (shown != null)
+            await Task.WhenAll(LoadStatusAsync(displayVersion), UpdatePositionAsync(displayVersion));
+    }
+
+    private async Task ShowAsync(MediaItem item)
+    {
+        var version = ++displayVersion;
+        shown = item;
+        contentUrl = Versions.GetContentUrl(item);
+        status = null;
+        mediaTags = null;
+        size = null;
+        loadFinished = false;
+        position = null;
+
+        await ReportTitleAsync();
+        await TryAsync("Failed to get media status",
+            () => Task.WhenAll(LoadStatusAsync(version), UpdatePositionAsync(version)));
+    }
+
+    private async Task Refresh()
+    {
+        if (shown == null)
+            return;
+
+        // The files of scans and local files can't change
+        if (shown.Type != MediaItemType.Media)
+        {
+            await TryAsync("Failed to refresh", RefreshAsync);
+            return;
+        }
+
+        // The file may have changed without any notification, for example if it was fixed manually on the server
+        ++refreshes;
+        await ShowAsync(shown);
+
+        if (contentUrl != null)
+            contentUrl += (contentUrl.Contains('?') ? "&" : "?") + $"refresh={refreshes}";
+    }
+
+    private async Task LoadStatusAsync(int version)
+    {
+        // Scans and local files don't have any extra information
+        if (shown is not { Type: MediaItemType.Media } item)
+            return;
+
+        var currentStatusVersion = ++statusVersion;
+        var media = await Requests.GetOrNullAsync(() => Database.GetConfiguredMediaAsync(item.Id, false));
+        var tags = media == null ? [] : await Database.GetMediaAppliedTagsAsync(media.MediaFile.Id);
+
+        if (version != displayVersion || currentStatusVersion != statusVersion || Disposed)
+            return;
+
+        // The image is only loaded again if it looks different, as many other changes also cause updates
+        if (status != null && media != null && (status.MediaType != media.MediaType ||
+                status.CropLeft != media.CropLeft || status.CropTop != media.CropTop ||
+                status.CropRight != media.CropRight || status.CropBottom != media.CropBottom))
+        {
+            contentUrl = Versions.GetContentUrl(item);
+        }
+
+        status = media?.MediaFile;
+        mediaTags = string.Join(", ", tags.Select(AppliedTagText.ToText));
+        StateHasChanged();
+    }
+
+    private async Task UpdatePositionAsync(int version)
+    {
+        if (Browse == null || shown == null)
+            return;
+
+        var (count, index) = await Browse.GetBrowseInfoAsync(shown.Id);
+
+        if (version != displayVersion || Disposed)
+            return;
+
+        if (index == null)
+        {
+            position = null;
+        }
+        else
+        {
+            previousBrowseIndex = index;
+            position = (index.Value, count);
+        }
+
+        await ReportTitleAsync();
+        StateHasChanged();
+    }
+
+    private async Task ReportTitleAsync()
+    {
+        if (shown != null)
+            await OnTitleChanged.InvokeAsync(shown.Name + PositionText);
+    }
+
+    private void OnLoaded((int Width, int Height)? newSize)
+    {
+        size = newSize;
+        loadFinished = true;
+    }
+
+    private async Task MoveAsync(int offset)
+    {
+        if (Browse == null || shown == null)
+            return;
+
+        await browseLock.WaitAsync();
+        try
+        {
+            await TryAsync("Failed to browse collection", async () =>
+            {
+                var (count, index) = await Browse.GetBrowseInfoAsync(shown.Id);
+                if (count == 0)
+                    return;
+
+                int target;
+                if (index is { } currentIndex)
+                {
+                    previousBrowseIndex = currentIndex;
+                    target = currentIndex + offset;
+                }
+                else
+                {
+                    // Continue from where the removed image was
+                    target = previousBrowseIndex ?? 0;
+                }
+
+                // Wrapping around
+                if (target < 0)
+                    target = count - 1;
+
+                if (target >= count)
+                    target = 0;
+
+                await GoToIndexAsync(target);
+            });
+        }
+        finally
+        {
+            browseLock.Release();
+        }
+    }
+
+    private Task GoToFirst()
+    {
+        return TryAsync("Failed to browse collection", () => GoToIndexAsync(0));
+    }
+
+    private Task GoToLast()
+    {
+        return TryAsync("Failed to browse collection", async () =>
+        {
+            var (count, _) = await Browse!.GetBrowseInfoAsync(null);
+            if (count > 0)
+                await GoToIndexAsync(count - 1);
+        });
+    }
+
+    private async Task GoToIndexAsync(int index)
+    {
+        var item = await Browse!.GetMediaAsync(index);
+
+        if (item == null || Disposed)
+            return;
+
+        // Loading the extra information isn't waited for, so that quickly moving forward is possible
+        _ = ShowAsync(item);
+        await OnItemChanged.InvokeAsync(item);
+    }
+
+    private async Task CopyId()
+    {
+        if (shown != null)
+            await Clipboard.CopyAsync(shown.Type == MediaItemType.LocalFile ? shown.Name : shown.Id.ToString());
+    }
+
+    private Task SendToImport()
+    {
+        return TryAsync("Failed to send media to import",
+            () => Database.AddMediaToActiveUploadSectionAsync([status!.Id]));
+    }
+
+    private async Task ToggleDeleted()
+    {
+        var media = status!;
+        var wasDeleted = media.IsDeleted;
+
+        await TryAsync(wasDeleted ? "Failed to restore media" : "Failed to delete media", async () =>
+        {
+            if (wasDeleted)
+            {
+                await Database.RestoreMediaAsync(media.Id);
+            }
+            else
+            {
+                await Database.DeleteMediaAsync(media.Id);
+            }
+
+            media.IsDeleted = !wasDeleted;
+        });
+    }
+
+    private async Task EditTags()
+    {
+        var version = displayVersion;
+        await TagEditorDialog.ShowForMedia(Dialogs, [status!.Id]).Result;
+
+        if (version == displayVersion)
+            await TryAsync("Failed to get media status", () => LoadStatusAsync(version));
+    }
+
+    private Task ShowInfo()
+    {
+        return TryAsync("Failed to get media information", async () =>
+        {
+            // Deleted media can only be loaded with the other method, which doesn't have all of the information
+            var id = status!.Id;
+            var media = IsDeleted
+                ? await Database.GetConfiguredMediaAsync(id, false)
+                : await Database.GetMediaFileAsync(id);
+
+            if (media == null)
+            {
+                Dialogs.ShowNotice("Media was not found.", "Media information");
+                return;
+            }
+
+            Dialogs.ShowNotice($"Id: {media.Id}\nName: {media.OriginalFileName}\nHash: {media.Hash}\n" +
+                $"Imported: {media.ImportedAt.ToLocalTime():g}\nUpdated: {media.UpdatedAt.ToLocalTime():g}\n" +
+                $"Last viewed: {media.LastViewed?.ToLocalTime().ToString("g") ?? "Never"}\n" +
+                $"{(media.ParentMediaId != null ? $"Parent: {media.ParentMediaId}" : "No parent")}\n" +
+                $"Type: {media.MediaType} Favourite: {media.IsFavorited} Stars: {media.Stars}\n" +
+                $"Dimensions: {media.Width}x{media.Height}\nTemporary: {media.IsTemporary}\n" +
+                $"Deleted: {media.IsDeleted}", "Media information");
+        });
+    }
+
+    private Task RedetectType()
+    {
+        var version = displayVersion;
+        var previous = status!;
+
+        return TryAsync("Failed to redetect image type", async () =>
+        {
+            var updated = await BackendAPI.RedetectMediaType(previous.Id);
+
+            if (version != displayVersion)
+                return;
+
+            if (previous.OriginalFileName == updated.OriginalFileName && previous.MediaType == updated.MediaType)
+            {
+                Dialogs.ShowNotice("The image type and extension are already correct.", "Redetect Type");
+                return;
+            }
+
+            shown = MediaItem.From(updated);
+            await Refresh();
+            Dialogs.ShowNotice($"Updated the image type to {updated.MediaType} and renamed it to " +
+                $"{updated.OriginalFileName}.", "Redetect Type");
+        });
+    }
+
+    private void ListenToSelection(IMediaBrowse? browse)
+    {
+        if (listenedBrowse?.Selection != null)
+            listenedBrowse.Selection.OnChanged -= OnSelectionChanged;
+
+        listenedBrowse = browse;
+
+        if (listenedBrowse?.Selection != null)
+            listenedBrowse.Selection.OnChanged += OnSelectionChanged;
+    }
+
+    private void OnSelectionChanged()
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void OnMediaUpdated(long mediaId)
+    {
+        if (mediaId == status?.Id)
+            RunInBackground("Failed to get media status", () => LoadStatusAsync(displayVersion));
+    }
+}

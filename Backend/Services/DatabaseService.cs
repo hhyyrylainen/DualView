@@ -85,6 +85,38 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
         return await dbContext.AppSettings.FindAsync(1) ?? throw new InvalidOperationException("Settings not found");
     }
 
+    public async Task<WebLogin?> GetWebLoginAsync()
+    {
+        return await dbContext.WebLogins.AsNoTracking().FirstOrDefaultAsync(l => l.Id == WebLogin.SingletonId);
+    }
+
+    public async Task SetWebLoginAsync(string? passwordHash, string securityStamp)
+    {
+        var existing = await dbContext.WebLogins.FirstOrDefaultAsync(l => l.Id == WebLogin.SingletonId);
+
+        if (passwordHash == null)
+        {
+            if (existing != null)
+                dbContext.WebLogins.Remove(existing);
+        }
+        else if (existing != null)
+        {
+            existing.PasswordHash = passwordHash;
+            existing.SecurityStamp = securityStamp;
+            existing.UpdatedAt = DateTime.UtcNow;
+        }
+        else
+        {
+            dbContext.WebLogins.Add(new WebLogin
+            {
+                PasswordHash = passwordHash,
+                SecurityStamp = securityStamp,
+            });
+        }
+
+        await dbContext.SaveChangesAsync();
+    }
+
     /// <summary>
     ///   Save all changes to the database for modified entities.
     /// </summary>
@@ -501,6 +533,7 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
             throw new ArgumentException("Collection not found");
 
         var itemsByMediaId = collection.Items.ToDictionary(ci => ci.MediaFileId);
+        var originalOrder = collection.Items.OrderBy(ci => ci.SequenceNumber).ToList();
 
         // SQLite enforces the unique (collection, sequence) index during each update,
         // so clear the old positions before assigning the new order.
@@ -524,8 +557,8 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
         }
 
         // Assign sequence numbers to items NOT in the new order (move to end)
-        // Sort remaining by old sequence number to preserve relative order
-        foreach (var item in itemsByMediaId.Values.OrderBy(ci => ci.SequenceNumber))
+        // The old order is used to preserve their relative order
+        foreach (var item in originalOrder.Where(ci => itemsByMediaId.ContainsKey(ci.MediaFileId)))
         {
             item.SequenceNumber = nextSequence++;
         }
@@ -1045,7 +1078,7 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
             throw new InvalidOperationException("Cannot purge non-deleted media");
 
         var settings = await GetAppSettingsAsync();
-        var baseStorage = settings.LocalMediaStorageLocation ?? dataFolderService.GetDataFolderPath();
+        var baseStorage = await MediaImportHandler.GetBaseMediaFolder(this, dataFolderService, settings);
 
         // Delete physical files
         mediaProcessingService.NotifyMediaFileChanged(media, baseStorage);
@@ -1422,7 +1455,9 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
 
     public async Task RestoreMediaFolderAsync(long folderId)
     {
-        var folder = await dbContext.MediaFolders.FindAsync(folderId) ??
+        var folder = await dbContext.MediaFolders
+                         .IgnoreQueryFilters()
+                         .FirstOrDefaultAsync(f => f.Id == folderId) ??
                      throw new ArgumentException("Folder not found");
         folder.IsDeleted = false;
         folder.UpdatedAt = DateTime.UtcNow;
@@ -1433,14 +1468,45 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
 
     public async Task PurgeMediaFolderAsync(long folderId)
     {
-        var folder = await dbContext.MediaFolders.FindAsync(folderId) ??
+        if (folderId == MediaFolder.RootFolderId)
+            throw new InvalidOperationException("The root folder cannot be purged");
+
+        var folder = await dbContext.MediaFolders
+                         .IgnoreQueryFilters()
+                         .FirstOrDefaultAsync(f => f.Id == folderId) ??
                      throw new ArgumentException("Folder not found");
         if (!folder.IsDeleted)
             throw new InvalidOperationException("Cannot purge non-deleted folder");
 
+        // Things that are only in this folder would otherwise not be in any folder
+        var collectionsToMove = await dbContext.Collections
+            .IgnoreQueryFilters()
+            .Where(c => c.Folders.Any(f => f.Id == folderId) && c.Folders.All(f => f.Id == folderId))
+            .ToListAsync();
+        var foldersToMove = await dbContext.MediaFolders
+            .IgnoreQueryFilters()
+            .Where(s => s.Parents.Any(f => f.Id == folderId) && s.Parents.All(f => f.Id == folderId))
+            .ToListAsync();
+
+        if (collectionsToMove.Count > 0 || foldersToMove.Count > 0)
+        {
+            var root = await dbContext.MediaFolders.FindAsync(MediaFolder.RootFolderId) ??
+                       throw new InvalidOperationException("Root folder not found");
+
+            foreach (var collection in collectionsToMove)
+                collection.Folders.Add(root);
+
+            foreach (var subFolder in foldersToMove)
+                subFolder.Parents.Add(root);
+        }
+
         dbContext.MediaFolders.Remove(folder);
         await SaveAsync();
         await updateNotifier.NotifyMediaFoldersUpdated();
+
+        if (collectionsToMove.Count > 0)
+            await updateNotifier.NotifyMediaFolderContentsUpdated(MediaFolder.RootFolderId);
+
         logger.LogInformation("Purged media folder '{FolderName}' ({FolderId})", folder.Name, folder.Id);
     }
 
@@ -1461,6 +1527,7 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
             await updateNotifier.NotifyMediaFolderContentsUpdated(folder.Id);
         }
 
+        await updateNotifier.NotifyCollectionUpdated(collection.Id);
         logger.LogInformation("Deleted collection '{CollectionName}' ({CollectionId})", collection.Name,
             collection.Id);
     }
@@ -1512,6 +1579,7 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
         foreach (var media in mediaFiles)
             await updateNotifier.NotifyMediaUpdated(media.Id);
 
+        await updateNotifier.NotifyCollectionUpdated(collection.Id);
         logger.LogInformation("Deleted collection '{CollectionName}' ({CollectionId}) and {MediaCount} media files",
             collection.Name, collection.Id, mediaFiles.Count);
 
@@ -1547,6 +1615,7 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
             await updateNotifier.NotifyMediaFolderContentsUpdated(folder.Id);
         }
 
+        await updateNotifier.NotifyCollectionUpdated(collection.Id);
         logger.LogInformation("Restored collection '{CollectionName}' ({CollectionId})", collection.Name,
             collection.Id);
     }
@@ -1591,6 +1660,11 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
         {
             await updateNotifier.NotifyMediaFolderContentsUpdated(folderId);
         }
+
+        await updateNotifier.NotifyCollectionUpdated(collection.Id);
+
+        if (mediaToCategorize.Count > 0)
+            await updateNotifier.NotifyCollectionContentsUpdated(Collection.UncategorizedCollectionId);
 
         logger.LogInformation(
             "Purged collection '{CollectionName}' ({CollectionId}) and re-categorized {MediaCount} media files",

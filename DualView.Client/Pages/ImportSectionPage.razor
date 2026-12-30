@@ -1,0 +1,105 @@
+@page "/import/section/{SectionId:long}"
+@using DualView.Client.Components.Import.Sections
+@inherits LiveComponentBase
+
+<PageTitle>@(name == null ? "DualView - Import section" : $"DualView - Import section: {name}")</PageTitle>
+
+<div class="section-page">
+    @if (missing)
+    {
+        <p class="page-message">
+            This import section doesn't exist. It has been deleted, or all of its images have been imported.
+        </p>
+    }
+    else if (section != null)
+    {
+        <ImportSection @key="section.Id" Section="section" Expanded="true" OnNameChanged="newName => name = newName"
+                       OnMissing="() => missing = true"/>
+    }
+    else
+    {
+        <p class="page-message">@(loadFailed ? "Failed to load the import section" : "Loading...")</p>
+    }
+
+    <div class="page-bar">
+        <span>Pop-out import section</span>
+        <a class="btn btn-outline-secondary btn-sm" href="import">Open importer</a>
+    </div>
+</div>
+
+@code {
+    private readonly LatestLoader loader;
+
+    private UploadSectionDTO? section;
+    private long? loadedId;
+    private string? name;
+    private bool missing;
+    private bool loadFailed;
+
+    public ImportSectionPage()
+    {
+        loader = new LatestLoader(Load);
+    }
+
+    [Parameter]
+    public long SectionId { get; set; }
+
+    protected override void Subscribe()
+    {
+        SignalR.OnUploadSectionUpdated += OnUploadSectionUpdated;
+        SignalR.OnUploadSectionContentsUpdated += OnUploadSectionUpdated;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnUploadSectionUpdated -= OnUploadSectionUpdated;
+        SignalR.OnUploadSectionContentsUpdated -= OnUploadSectionUpdated;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loadedId == SectionId)
+            return;
+
+        loadedId = SectionId;
+        section = null;
+        await TryAsync("Failed to load import section", loader.LoadAsync);
+    }
+
+    protected override Task RefreshAsync()
+    {
+        // Once loaded, the section updates itself
+        return section == null || missing ? loader.LoadAsync() : Task.CompletedTask;
+    }
+
+    private async Task Load()
+    {
+        var id = SectionId;
+        UploadSectionDTO? loaded;
+
+        try
+        {
+            loaded = await Database.GetUploadSectionAsync(id);
+        }
+        catch (Exception)
+        {
+            loadFailed = id == SectionId;
+            throw;
+        }
+
+        if (id != SectionId)
+            return;
+
+        loadFailed = false;
+        section = loaded;
+        name = loaded?.Name;
+        missing = loaded == null;
+    }
+
+    private void OnUploadSectionUpdated(long id)
+    {
+        // Data that is still being loaded may already be too old
+        if (id == SectionId && section == null)
+            RunInBackground("Failed to load import section", RefreshAsync);
+    }
+}
