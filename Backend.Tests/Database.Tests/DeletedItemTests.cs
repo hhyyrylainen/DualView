@@ -26,4 +26,52 @@ public class DeletedItemTests
         Assert.True(await context.MediaFolders.AnyAsync(f => f.Id == folder.Id,
             TestContext.Current.CancellationToken));
     }
+
+    [Fact]
+    public async Task PurgeMediaFolder_MovesContentsWithoutOtherFoldersToRoot()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var context = SqliteTestHelpers.CreateContext(true);
+        var purged = new MediaFolder("Purged") { IsDeleted = true };
+        var other = new MediaFolder("Other");
+        var subFolder = new MediaFolder("Sub") { Parents = [purged] };
+        var onlyInPurged = new Collection("Only here") { Folders = [purged] };
+        var alsoInOther = new Collection("Elsewhere too") { Folders = [purged, other] };
+        var deleted = new Collection("Deleted") { IsDeleted = true, Folders = [purged] };
+        context.AddRange(purged, other, subFolder, onlyInPurged, alsoInOther, deleted);
+        await context.SaveChangesAsync(cancellationToken);
+        context.ChangeTracker.Clear();
+
+        await SqliteTestHelpers.CreateService(context).PurgeMediaFolderAsync(purged.Id);
+
+        context.ChangeTracker.Clear();
+        Assert.False(await context.MediaFolders.IgnoreQueryFilters().AnyAsync(f => f.Id == purged.Id,
+            cancellationToken));
+        Assert.Equal([MediaFolder.RootFolderId], await GetCollectionFoldersAsync(onlyInPurged.Id));
+        Assert.Equal([other.Id], await GetCollectionFoldersAsync(alsoInOther.Id));
+        Assert.Equal([MediaFolder.RootFolderId], await GetCollectionFoldersAsync(deleted.Id));
+        Assert.Equal([MediaFolder.RootFolderId], await context.MediaFolders.Where(f => f.Id == subFolder.Id)
+            .SelectMany(f => f.Parents).Select(f => f.Id).ToListAsync(cancellationToken));
+        return;
+
+        Task<List<long>> GetCollectionFoldersAsync(long collectionId)
+        {
+            return context.Collections.IgnoreQueryFilters().Where(c => c.Id == collectionId)
+                .SelectMany(c => c.Folders).Select(f => f.Id).ToListAsync(cancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task PurgeMediaFolder_RejectsFoldersThatAreNotDeleted()
+    {
+        using var context = SqliteTestHelpers.CreateContext(true);
+        var folder = new MediaFolder("In use");
+        context.MediaFolders.Add(folder);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var service = SqliteTestHelpers.CreateService(context);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.PurgeMediaFolderAsync(folder.Id));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.PurgeMediaFolderAsync(MediaFolder.RootFolderId));
+    }
 }

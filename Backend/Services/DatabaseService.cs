@@ -1468,14 +1468,45 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
 
     public async Task PurgeMediaFolderAsync(long folderId)
     {
-        var folder = await dbContext.MediaFolders.FindAsync(folderId) ??
+        if (folderId == MediaFolder.RootFolderId)
+            throw new InvalidOperationException("The root folder cannot be purged");
+
+        var folder = await dbContext.MediaFolders
+                         .IgnoreQueryFilters()
+                         .FirstOrDefaultAsync(f => f.Id == folderId) ??
                      throw new ArgumentException("Folder not found");
         if (!folder.IsDeleted)
             throw new InvalidOperationException("Cannot purge non-deleted folder");
 
+        // Things that are only in this folder would otherwise not be in any folder
+        var collectionsToMove = await dbContext.Collections
+            .IgnoreQueryFilters()
+            .Where(c => c.Folders.Any(f => f.Id == folderId) && c.Folders.All(f => f.Id == folderId))
+            .ToListAsync();
+        var foldersToMove = await dbContext.MediaFolders
+            .IgnoreQueryFilters()
+            .Where(s => s.Parents.Any(f => f.Id == folderId) && s.Parents.All(f => f.Id == folderId))
+            .ToListAsync();
+
+        if (collectionsToMove.Count > 0 || foldersToMove.Count > 0)
+        {
+            var root = await dbContext.MediaFolders.FindAsync(MediaFolder.RootFolderId) ??
+                       throw new InvalidOperationException("Root folder not found");
+
+            foreach (var collection in collectionsToMove)
+                collection.Folders.Add(root);
+
+            foreach (var subFolder in foldersToMove)
+                subFolder.Parents.Add(root);
+        }
+
         dbContext.MediaFolders.Remove(folder);
         await SaveAsync();
         await updateNotifier.NotifyMediaFoldersUpdated();
+
+        if (collectionsToMove.Count > 0)
+            await updateNotifier.NotifyMediaFolderContentsUpdated(MediaFolder.RootFolderId);
+
         logger.LogInformation("Purged media folder '{FolderName}' ({FolderId})", folder.Name, folder.Id);
     }
 

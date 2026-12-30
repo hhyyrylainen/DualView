@@ -257,7 +257,11 @@ public sealed class MediaCollectionWindowViewModel : ViewModelBase, IDisposable
 
     public bool CanNavigateBackwards => !IsVisualSimilarityMode && CurrentPage > 1;
     public bool CanNavigateForwards => !IsVisualSimilarityMode && CurrentPage < TotalPages;
-    public bool CanReorderItems => !IsVisualSimilarityMode;
+
+    /// <summary>
+    ///   Moving items in search results would also move the images that aren't shown
+    /// </summary>
+    public bool CanReorderItems => !IsVisualSimilarityMode && string.IsNullOrWhiteSpace(SearchText);
 
     public bool HasUnsavedOrderChanges
     {
