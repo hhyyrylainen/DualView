@@ -11,15 +11,11 @@ namespace DualView.GUI.Views;
 
 public partial class AutoTaggingWindow : Window
 {
-    private bool suppressNextRightRelease;
-
     public AutoTaggingWindow()
     {
         InitializeComponent();
         AddHandler(KeyDownEvent, OnHandledKeyDown, RoutingStrategies.Bubble, true);
         AddHandler(PointerPressedEvent, OnWindowPointerPressed, RoutingStrategies.Tunnel, true);
-        AddHandler(PointerReleasedEvent, OnWindowPointerReleased, RoutingStrategies.Tunnel, true);
-        AddHandler(RightTappedEvent, OnWindowRightTapped, RoutingStrategies.Bubble, true);
         VisibleItemsControl.AddHandler(RequestBringIntoViewEvent, OnItemsRequestBringIntoView,
             RoutingStrategies.Bubble);
     }
@@ -100,44 +96,8 @@ public partial class AutoTaggingWindow : Window
 
     private void OnWindowPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        var properties = e.Properties;
-        if (!properties.IsRightButtonPressed &&
-            properties.PointerUpdateKind != PointerUpdateKind.RightButtonPressed)
-        {
+        if (e.Properties.PointerUpdateKind != PointerUpdateKind.RightButtonPressed)
             return;
-        }
-
-        var pendingTag = FindPendingTagViewModel(e.Source) ??
-                         FindPendingTagViewModel(this.InputHitTest(e.GetPosition(this)));
-        if (pendingTag != null)
-        {
-            suppressNextRightRelease = true;
-            pendingTag.Remove();
-            e.Handled = true;
-        }
-    }
-
-    private void OnWindowPointerReleased(object? sender, PointerReleasedEventArgs e)
-    {
-        if (!suppressNextRightRelease)
-            return;
-
-        if (e.InitialPressMouseButton == MouseButton.Right ||
-            e.Properties.PointerUpdateKind == PointerUpdateKind.RightButtonReleased)
-        {
-            suppressNextRightRelease = false;
-            e.Handled = true;
-        }
-    }
-
-    private void OnWindowRightTapped(object? sender, TappedEventArgs e)
-    {
-        if (suppressNextRightRelease)
-        {
-            suppressNextRightRelease = false;
-            e.Handled = true;
-            return;
-        }
 
         var pendingTag = FindPendingTagViewModel(e.Source) ??
                          FindPendingTagViewModel(this.InputHitTest(e.GetPosition(this)));
