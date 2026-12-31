@@ -73,12 +73,7 @@ public interface IWindowService
         Action<IVisualMediaSource>? onMediaSelected);
 
     /// <summary>
-    ///   Shows a setup screen for editing a media.
-    /// </summary>
-    public void ShowMediaEditSetup(long mediaConfigurationId);
-
-    /// <summary>
-    ///   Shows the media editor for the given media configuration. May not be called with a prime configuration!
+    ///   Shows the media editor for the given media configuration.
     /// </summary>
     public void ShowMediaEditor(long mediaConfigurationId);
 

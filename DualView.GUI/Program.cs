@@ -233,7 +233,6 @@ sealed class Program
         services.AddTransient<RestoreDeletedWindowViewModel>();
         services.AddTransient<OperationStatusWindowViewModel>();
         services.AddTransient<MediaEditorWindowViewModel>();
-        services.AddTransient<MediaEditSelectorWindowViewModel>();
         services.AddTransient<FolderPickerViewModel>();
         services.AddTransient<EditMediaFoldersWindowViewModel>();
         services.AddTransient<TagManagerWindowViewModel>();

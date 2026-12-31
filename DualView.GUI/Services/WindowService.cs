@@ -306,16 +306,6 @@ public sealed class WindowService : IWindowService
         PerformInstanceWindowCreation(editViewModel, serviceScope);*/
     }
 
-    public void ShowMediaEditSetup(long mediaConfigurationId)
-    {
-        var serviceScope = services.CreateScope();
-        var vm = serviceScope.ServiceProvider.GetRequiredService<MediaEditSelectorWindowViewModel>();
-
-        vm.ShowFor(mediaConfigurationId);
-
-        Dispatcher.UIThread.Post(() => PerformInstanceWindowCreation(vm, serviceScope));
-    }
-
     public void ShowMediaEditor(long mediaConfigurationId)
     {
         var serviceScope = services.CreateScope();

@@ -724,7 +724,7 @@ public class MainWindowViewModel : ViewModelBase, IDisposable
                 }
 
                 if (!serverMediaSource.Info.IsCollection)
-                    windowService.ShowMediaEditSetup(serverMediaSource.ServerId);
+                    windowService.ShowMediaEditor(serverMediaSource.ServerId);
             }
         }
 

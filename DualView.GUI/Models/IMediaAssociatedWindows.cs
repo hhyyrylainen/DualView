@@ -104,7 +104,7 @@ public class ShowMediaInSeparateWindow : IMediaAssociatedWindows
     {
         if (mediaSource is ServerMediaSource serverMediaSource && mediaSource is not ScannedMediaSource)
         {
-            windowService.ShowMediaEditSetup(serverMediaSource.ServerId);
+            windowService.ShowMediaEditor(serverMediaSource.ServerId);
             return;
         }
 

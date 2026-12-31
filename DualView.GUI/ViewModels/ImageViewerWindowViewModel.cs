@@ -369,13 +369,13 @@ public class ImageViewerWindowViewModel : ViewModelBase, IDisposable
         // windowService?.
     }
 
-    public void OpenMediaEditorSetup()
+    public void OpenMediaEditor()
     {
         var media = Media.MediaToShow;
 
         if (HasServerMedia && media is ServerMediaSource serverMediaSource && media is not ScannedMediaSource)
         {
-            windowService?.ShowMediaEditSetup(serverMediaSource.ServerId);
+            windowService?.ShowMediaEditor(serverMediaSource.ServerId);
             return;
         }
 
@@ -816,7 +816,7 @@ public class ImageViewerWindowViewModel : ViewModelBase, IDisposable
         editMediaMenuItem = new HamburgerMenuItem
         {
             Title = "Edit This...",
-            Command = new RelayCommand(OpenMediaEditorSetup),
+            Command = new RelayCommand(OpenMediaEditor),
             IsEnabled = HasServerMedia,
         };
         Hamburger.MenuItems.Add(editMediaMenuItem);
