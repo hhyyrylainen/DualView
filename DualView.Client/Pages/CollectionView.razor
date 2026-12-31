@@ -97,7 +97,7 @@
             Reverse
         </label>
         <div class="search">
-            <DebouncedInput @key="(CollectionId, searchResets)" Value="@SearchText" ValueChanged="Search"
+            <DebouncedInput @ref="searchInput" @key="CollectionId" Value="@SearchText" ValueChanged="Search"
                             ReportWhenRemoved="false" DelayMilliseconds="333"
                             CssClass="form-control-sm" type="search" placeholder="Search item names..."
                             aria-label="Search item names" disabled="@similarityMode"/>
@@ -208,10 +208,7 @@
     private List<long>? similarityOrder;
     private CancellationTokenSource? similarityCancellation;
 
-    /// <summary>
-    ///   Incremented to replace text that was rejected with the current search
-    /// </summary>
-    private int searchResets;
+    private DebouncedInput? searchInput;
 
     private Location? loadedLocation;
     private Location? shownLocation;
@@ -472,7 +469,7 @@
     private async Task OnLeaving(LocationChangingContext context)
     {
         if (!await ConfirmLeavingAsync(context, hasUnsavedOrder))
-            ++searchResets;
+            searchInput?.Reset();
     }
 
     private static object? ToPageParameter(int page)

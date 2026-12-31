@@ -68,6 +68,24 @@ else
         await ValueChanged.InvokeAsync(text);
     }
 
+    /// <summary>
+    ///   Replaces reported text that was not accepted with the current <see cref="Value"/>, without discarding newer
+    ///   text that has not been reported yet
+    /// </summary>
+    public void Reset()
+    {
+        if (hasUnreportedText)
+            return;
+
+        var current = Value ?? string.Empty;
+        if (lastValue == Value && text == current)
+            return;
+
+        lastValue = Value;
+        text = current;
+        StateHasChanged();
+    }
+
     public void Dispose()
     {
         CancelDelay();

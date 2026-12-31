@@ -7,10 +7,10 @@ namespace DualView.Client.Services;
 /// </summary>
 public sealed class DialogReference
 {
-    private readonly TaskCompletionSource<object?> completion =
-        new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<object?> completion = new();
 
     private readonly Action<DialogReference> onChanged;
+    private bool closed;
 
     public DialogReference(string title,
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] Type componentType,
@@ -49,7 +49,7 @@ public sealed class DialogReference
     /// </summary>
     public bool CanBeCanceled { get; set; } = true;
 
-    public bool IsClosed => completion.Task.IsCompleted;
+    public bool IsClosed => closed;
 
     /// <summary>
     ///   Completes when the dialog is closed. Has the value given to <see cref="Close"/>, which is null if the user
@@ -59,8 +59,12 @@ public sealed class DialogReference
 
     public void Close(object? result = null)
     {
-        if (completion.TrySetResult(result))
-            onChanged(this);
+        if (closed)
+            return;
+
+        closed = true;
+        onChanged(this);
+        completion.SetResult(result);
     }
 
     public void UpdateParameters(Dictionary<string, object?> parameters)
