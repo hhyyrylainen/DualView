@@ -43,7 +43,6 @@ public partial class MediaViewer : UserControl
         {
             subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             subscribedViewModel.OnRequestImageSpacePoint -= ConvertCoordinates;
-            subscribedViewModel.OnRequestBrushPreviewTarget -= ReturnBrushPreviewTarget;
             subscribedViewModel.OnUpdateRenderHook -= SetRenderHook;
             subscribedViewModel.OnRequestPanReset -= ResetPan;
             subscribedViewModel = null;
@@ -59,7 +58,6 @@ public partial class MediaViewer : UserControl
             subscribedViewModel = vm;
             vm.PropertyChanged += OnViewModelPropertyChanged;
             vm.OnRequestImageSpacePoint += ConvertCoordinates;
-            vm.OnRequestBrushPreviewTarget += ReturnBrushPreviewTarget;
             vm.OnUpdateRenderHook += SetRenderHook;
             vm.OnRequestPanReset += ResetPan;
 
@@ -254,11 +252,6 @@ public partial class MediaViewer : UserControl
         }
 
         return MainDisplay.PointToImageSpace(pointInMainDisplay.Value.X, pointInMainDisplay.Value.Y);
-    }
-
-    private IBrushPreviewTarget? ReturnBrushPreviewTarget()
-    {
-        return MainDisplay;
     }
 
     private void SetRenderHook(IRenderHook? hook)

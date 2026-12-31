@@ -10,7 +10,7 @@ using Vector = Avalonia.Vector;
 
 namespace DualView.GUI.Controls;
 
-public class CustomImageControl : Control, IBrushPreviewTarget
+public class CustomImageControl : Control
 {
     // An attached control has not been proven to be in the viewport until Avalonia reports its effective
     // viewport. Start empty so off-screen controls cannot begin loading while waiting for that report.
@@ -104,64 +104,6 @@ public class CustomImageControl : Control, IBrushPreviewTarget
             InvalidateVisual();
         }
     } = 1;
-
-    //
-    // Cursor preview on the image
-    //
-    /// <summary>
-    ///   Preview cursor position, in *control* coordinates.
-    /// </summary>
-    public Point? BrushPreviewPosition
-    {
-        get;
-        set
-        {
-            if (field == value)
-                return;
-
-            field = value;
-            InvalidateVisual();
-        }
-    }
-
-    public double BrushPreviewRadiusInImagePixels
-    {
-        get;
-        set
-        {
-            if (Math.Abs(field - value) < 0.00001)
-                return;
-
-            field = value;
-            InvalidateVisual();
-        }
-    } = 8;
-
-    public bool BrushIsSquare
-    {
-        get;
-        set
-        {
-            if (field == value)
-                return;
-
-            field = value;
-            InvalidateVisual();
-        }
-    }
-
-    public bool ShowBrushPreview
-    {
-        get;
-        set
-        {
-            if (field == value)
-                return;
-
-            field = value;
-            InvalidateVisual();
-        }
-    }
 
     public IRenderHook? RenderHook
     {
@@ -294,27 +236,6 @@ public class CustomImageControl : Control, IBrushPreviewTarget
         if (overlay != null)
         {
             context.DrawImage(overlay, new Rect(overlay.Size), destRect);
-        }
-
-        // Brush preview
-        if (ShowBrushPreview && BrushPreviewPosition is { } previewPosition)
-        {
-            double scaleX = destRect.Width / sourceSize.Width;
-            double scaleY = destRect.Height / sourceSize.Height;
-            double radius = BrushPreviewRadiusInImagePixels / 2 * Math.Min(scaleX, scaleY);
-
-            var fill = new SolidColorBrush(Color.FromArgb(64, 255, 255, 255));
-            var pen = new Pen(Brushes.Red, 1);
-
-            if (BrushIsSquare)
-            {
-                context.DrawRectangle(fill, pen,
-                    new Rect(previewPosition.X - radius, previewPosition.Y - radius, radius * 2, radius * 2));
-            }
-            else
-            {
-                context.DrawEllipse(fill, pen, previewPosition, radius, radius);
-            }
         }
 
         RenderHook?.Render(context, destRect, sourceSize);
@@ -455,17 +376,6 @@ public class CustomImageControl : Control, IBrushPreviewTarget
         Rect destRect = viewPort.CenterRect(new Rect(zoomedDestSize));
         return destRect.Translate(RenderOffset);
     }
-}
-
-public interface IBrushPreviewTarget
-{
-    public Point? BrushPreviewPosition { get; set; }
-
-    public double BrushPreviewRadiusInImagePixels { get; set; }
-
-    public bool BrushIsSquare { get; set; }
-
-    public bool ShowBrushPreview { get; set; }
 }
 
 public interface IRenderHook

@@ -42,8 +42,6 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
 
     public delegate Point RequestImageSpacePoint(double controlRelativeX, double controlRelativeY);
 
-    public delegate IBrushPreviewTarget? RequestBrushPreviewTarget();
-
     public delegate void UpdateRenderHook(IRenderHook? hook);
 
     public event EventHandler? OnSelectionChanged;
@@ -58,8 +56,6 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
     public event EventHandler? OnRequestPanReset;
 
     public event RequestImageSpacePoint? OnRequestImageSpacePoint;
-
-    public event RequestBrushPreviewTarget? OnRequestBrushPreviewTarget;
 
     public event UpdateRenderHook? OnUpdateRenderHook;
 
@@ -295,11 +291,6 @@ public class MediaViewerViewModel : ViewModelBase, IDisposable
             OnPropertyChanged(nameof(HasFolderManagerAction));
         }
     }
-
-    /// <summary>
-    ///   Access to previewing mouse brush
-    /// </summary>
-    public IBrushPreviewTarget? BrushPreviewTarget => OnRequestBrushPreviewTarget?.Invoke();
 
     public bool HasViewAction => MediaOpenResources?.HasViewAction ?? false;
     public bool HasThumbnailAction => MediaOpenResources?.HasThumbnailAction ?? false;
