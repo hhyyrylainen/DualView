@@ -2,7 +2,6 @@ using System;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
-using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
@@ -12,8 +11,6 @@ namespace DualView.GUI.Views;
 
 public partial class AutoTaggingWindow : Window
 {
-    private ScrollViewer? itemsScrollViewer;
-    private ItemsPresenter? visibleItemsPresenter;
     private bool suppressNextRightRelease;
 
     public AutoTaggingWindow()
@@ -23,7 +20,8 @@ public partial class AutoTaggingWindow : Window
         AddHandler(PointerPressedEvent, OnWindowPointerPressed, RoutingStrategies.Tunnel, true);
         AddHandler(PointerReleasedEvent, OnWindowPointerReleased, RoutingStrategies.Tunnel, true);
         AddHandler(RightTappedEvent, OnWindowRightTapped, RoutingStrategies.Bubble, true);
-        VisibleItemsControl.TemplateApplied += OnVisibleItemsTemplateApplied;
+        VisibleItemsControl.AddHandler(RequestBringIntoViewEvent, OnItemsRequestBringIntoView,
+            RoutingStrategies.Bubble);
     }
 
     internal static AutoTagPendingTagViewModel? FindPendingTagViewModel(object? source)
@@ -75,11 +73,6 @@ public partial class AutoTaggingWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
-        VisibleItemsControl.TemplateApplied -= OnVisibleItemsTemplateApplied;
-        visibleItemsPresenter?.RemoveHandler(RequestBringIntoViewEvent, OnItemsRequestBringIntoView);
-        visibleItemsPresenter = null;
-        itemsScrollViewer = null;
-
         if (DataContext is AutoTaggingWindowViewModel viewModel)
         {
             viewModel.CloseRequested -= OnCloseRequested;
@@ -89,15 +82,6 @@ public partial class AutoTaggingWindow : Window
         base.OnClosed(e);
     }
 
-    private void OnVisibleItemsTemplateApplied(object? sender, TemplateAppliedEventArgs e)
-    {
-        visibleItemsPresenter?.RemoveHandler(RequestBringIntoViewEvent, OnItemsRequestBringIntoView);
-        itemsScrollViewer = e.NameScope.Find<ScrollViewer>("PART_ScrollViewer");
-        visibleItemsPresenter = e.NameScope.Find<ItemsPresenter>("PART_ItemsPresenter");
-        visibleItemsPresenter?.AddHandler(RequestBringIntoViewEvent, OnItemsRequestBringIntoView,
-            RoutingStrategies.Bubble);
-    }
-
     private void OnCloseRequested(object? sender, EventArgs e)
     {
         Close();
@@ -105,9 +89,7 @@ public partial class AutoTaggingWindow : Window
 
     private void OnScrollToTopRequested(object? sender, EventArgs e)
     {
-        var scrollViewer = itemsScrollViewer ?? VisibleItemsControl.FindDescendantOfType<ScrollViewer>();
-        if (scrollViewer != null)
-            scrollViewer.Offset = new Vector(0, 0);
+        ItemsScrollViewer.Offset = new Vector(0, 0);
     }
 
     private static void OnItemsRequestBringIntoView(object? sender, RequestBringIntoViewEventArgs e)
