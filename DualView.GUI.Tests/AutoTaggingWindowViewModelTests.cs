@@ -882,6 +882,258 @@ public class AutoTaggingWindowViewModelTests
         Assert.DoesNotContain("cinematic lighting", vm.VisibleItems[2].UnparseableSummary);
     }
 
+    [Fact]
+    public async Task ApplyPendingTags_ClearsAllWarningsForAppliedImagesAndKeepsUnappliedImageWarnings()
+    {
+        var database = CreateConfiguredDatabase(
+            [
+                new MediaFileDTO("img1.png", "h1") { Id = 1, MediaType = MediaType.Png, },
+                new MediaFileDTO("img2.png", "h2") { Id = 2, MediaType = MediaType.Png, },
+            ],
+            new Dictionary<long, List<AppliedTagDTO>>
+            {
+                [1] = [],
+                [2] = [],
+            });
+
+        var signalR = Substitute.For<ISignalRService>();
+        var img1Attempts = 0;
+
+        var backendApi = Substitute.For<IBackendAPI>();
+        backendApi.SubmitAutoTagJobAsync(Arg.Any<AutoTagSubmitRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var req = call.Arg<AutoTagSubmitRequest>();
+                if (req.MediaId == 1)
+                {
+                    var attempt = Interlocked.Increment(ref img1Attempts);
+                    return Task.FromResult(new AutoTagJobSubmissionResponse
+                    {
+                        JobId = $"job-1-{attempt}",
+                        Status = "Pending",
+                    });
+                }
+
+                return Task.FromResult(new AutoTagJobSubmissionResponse
+                {
+                    JobId = $"job-{req.MediaId}",
+                    Status = "Pending",
+                });
+            });
+        backendApi.GetAutoTagJobStatusAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var jobId = call.Arg<string>();
+                return jobId switch
+                {
+                    "job-1-1" => Task.FromResult(new AutoTagJobStatusResponse
+                    {
+                        JobId = jobId,
+                        Status = "Failed",
+                        IsFailed = true,
+                        ErrorMessage = "Temporary error",
+                    }),
+                    "job-1-2" => Task.FromResult(new AutoTagJobStatusResponse
+                    {
+                        JobId = jobId,
+                        Status = "Completed",
+                        IsCompleted = true,
+                        ParsedTags = [CreateTagDto(1, "cat"),],
+                        UnparseableTags = ["shared unknown", "img1 only unknown",],
+                    }),
+                    _ => Task.FromResult(new AutoTagJobStatusResponse
+                    {
+                        JobId = jobId,
+                        Status = "Completed",
+                        IsCompleted = true,
+                        ParsedTags = [],
+                        UnparseableTags = ["shared unknown",],
+                    }),
+                };
+            });
+
+        using var vm = CreateViewModel(database, backendApi, signalR);
+        vm.PollInterval = TimeSpan.Zero;
+        vm.ReevaluationDebounceDelay = TimeSpan.Zero;
+
+        await vm.InitializeForCollectionAsync(1, "Warnings Clear Test");
+
+        // First run: image 1 fails (creating a non-raw-tag error warning), image 2 returns only an unparseable tag
+        vm.TagAllMissing();
+        await WaitUntilAsync(() => !vm.IsTaggingActive && vm.Warnings.Count == 2);
+
+        // Retry image 1: now succeeds with 1 parsed tag and 2 unparseable tags (error warning from attempt 1 still in list)
+        vm.VisibleItems[0].RequestAutoTag();
+        await WaitUntilAsync(() => !vm.IsTaggingActive && vm.VisibleItems[0].PendingTags.Count == 1);
+
+        Assert.Equal(4, vm.Warnings.Count);
+        Assert.Equal(3, vm.Warnings.Count(w => w.MediaId == 1));
+        Assert.Equal(1, vm.Warnings.Count(w => w.MediaId == 2));
+
+        var propertyNotifications = new List<string?>();
+        vm.PropertyChanged += (_, args) => propertyNotifications.Add(args.PropertyName);
+
+        // Apply pending tags (only image 1 has pending tags)
+        await vm.ApplyPendingTagsAsync();
+
+        // All warnings for image 1 (both unparseable and the earlier error warning) are cleared
+        Assert.Single(vm.Warnings);
+        Assert.Equal(2, vm.Warnings[0].MediaId);
+        Assert.Equal("shared unknown", vm.Warnings[0].RawTag);
+        Assert.False(vm.VisibleItems[0].HasUnparseableSummary);
+        Assert.Equal(string.Empty, vm.VisibleItems[0].UnparseableSummary);
+        Assert.False(vm.VisibleItems[0].HasError);
+        Assert.True(vm.VisibleItems[1].HasUnparseableSummary);
+        Assert.True(vm.HasWarnings);
+        Assert.Equal("Warnings (1)", vm.WarningsButtonText);
+        Assert.Contains(nameof(AutoTaggingWindowViewModel.WarningsButtonText), propertyNotifications);
+
+        // Creating "shared unknown" later must only resolve for unapplied image 2, never resurrecting tags on image 1
+        var resolvedSharedTag = CreateTagDto(50, "shared unknown");
+        database.ParseTagsBatchAsync(Arg.Any<List<string>>(), true)
+            .Returns(Task.FromResult(new Dictionary<string, AppliedTagDTO>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["shared unknown"] = resolvedSharedTag,
+            }));
+
+        signalR.OnTagsUpdated += Raise.Event<Action>();
+        await WaitUntilAsync(() => vm.Warnings.Count == 0);
+
+        Assert.Empty(vm.VisibleItems[0].PendingTags);
+        Assert.Equal(["shared unknown",], vm.VisibleItems[1].PendingTags.Select(t => t.Text).ToList());
+        Assert.False(vm.HasWarnings);
+    }
+
+    [Fact]
+    public async Task ApplyCurrentPagePendingTags_ClearsWarningsOnlyForAppliedCurrentPageImages()
+    {
+        var media = Enumerable.Range(1, 45)
+            .Select(i => new MediaFileDTO($"img_{i}.png", $"h{i}") { Id = i, MediaType = MediaType.Png, })
+            .ToList();
+
+        // Images 2 (page 1), 15 (page 2), 32 and 38 (page 4) are untagged with page size 10
+        var targetIds = new HashSet<long> { 2, 15, 32, 38, };
+        var tagsByMedia = media.ToDictionary(
+            m => m.Id,
+            m => targetIds.Contains(m.Id)
+                ? new List<AppliedTagDTO>()
+                : new List<AppliedTagDTO> { CreateTagDto(10, "existing"), });
+
+        var database = CreateConfiguredDatabase(media, tagsByMedia);
+        var backendApi = Substitute.For<IBackendAPI>();
+        backendApi.SubmitAutoTagJobAsync(Arg.Any<AutoTagSubmitRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(new AutoTagJobSubmissionResponse
+            {
+                JobId = $"job-{call.Arg<AutoTagSubmitRequest>().MediaId}",
+                Status = "Pending",
+            }));
+        backendApi.GetAutoTagJobStatusAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var jobId = call.Arg<string>();
+                return Task.FromResult(new AutoTagJobStatusResponse
+                {
+                    JobId = jobId,
+                    Status = "Completed",
+                    IsCompleted = true,
+                    ParsedTags = [CreateTagDto(50, "new tag"),],
+                    UnparseableTags = [$"unknown_for_{jobId}",],
+                });
+            });
+
+        using var vm = CreateViewModel(database, backendApi);
+        vm.PollInterval = TimeSpan.Zero;
+
+        await vm.InitializeForCollectionAsync(1, "Paged Warnings");
+        vm.PageSize = 10;
+        vm.TagAllMissing();
+        await WaitUntilAsync(() => !vm.IsTaggingActive && vm.Warnings.Count == 4);
+
+        // Jump to page 4 (items 31..40) and apply it out of order while earlier pages remain unapplied
+        vm.CurrentPage = 4;
+        await vm.ApplyCurrentPagePendingTagsAsync();
+
+        // Only page 4's images (32, 38) had their warnings cleared; earlier pages' images (2, 15) still have theirs
+        Assert.Equal([2L, 15L,], vm.Warnings.Select(w => w.MediaId).OrderBy(id => id).ToList());
+        Assert.False(vm.VisibleItems.Single(i => i.MediaId == 32).HasUnparseableSummary);
+        Assert.False(vm.VisibleItems.Single(i => i.MediaId == 38).HasUnparseableSummary);
+        Assert.True(vm.HasWarnings);
+        Assert.Equal("Warnings (2)", vm.WarningsButtonText);
+
+        // Go back to page 1 and verify image 2 still has its warning until page 1 is applied
+        vm.GoToFirstPage();
+        Assert.True(vm.VisibleItems.Single(i => i.MediaId == 2).HasUnparseableSummary);
+
+        await vm.ApplyCurrentPagePendingTagsAsync();
+
+        Assert.Single(vm.Warnings);
+        Assert.Equal(15, vm.Warnings[0].MediaId);
+        Assert.False(vm.VisibleItems.Single(i => i.MediaId == 2).HasUnparseableSummary);
+
+        // Apply remaining pending tags (image 15 on page 2)
+        await vm.ApplyPendingTagsAsync();
+
+        Assert.Empty(vm.Warnings);
+        Assert.False(vm.HasWarnings);
+        Assert.Equal("Warnings (0)", vm.WarningsButtonText);
+    }
+
+    [Fact]
+    public async Task ApplyPendingTags_PartialFailure_ClearsWarningsOnlyForSucceededImages()
+    {
+        var database = CreateConfiguredDatabase(
+            [
+                new MediaFileDTO("img1.png", "h1") { Id = 1, MediaType = MediaType.Png, },
+                new MediaFileDTO("img2.png", "h2") { Id = 2, MediaType = MediaType.Png, },
+            ],
+            new Dictionary<long, List<AppliedTagDTO>>
+            {
+                [1] = [],
+                [2] = [],
+            });
+
+        database.AddParsedAppliedTagsToMediaAsync(
+                Arg.Is<List<long>>(ids => ids.Contains(2)),
+                Arg.Any<List<AppliedTagDTO>>())
+            .Returns(_ => Task.FromException(new InvalidOperationException("Simulated save failure")));
+
+        var backendApi = Substitute.For<IBackendAPI>();
+        backendApi.SubmitAutoTagJobAsync(Arg.Any<AutoTagSubmitRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(new AutoTagJobSubmissionResponse
+            {
+                JobId = $"job-{call.Arg<AutoTagSubmitRequest>().MediaId}",
+                Status = "Pending",
+            }));
+        backendApi.GetAutoTagJobStatusAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var jobId = call.Arg<string>();
+                return Task.FromResult(new AutoTagJobStatusResponse
+                {
+                    JobId = jobId,
+                    Status = "Completed",
+                    IsCompleted = true,
+                    ParsedTags = [CreateTagDto(1, "tag"),],
+                    UnparseableTags = [$"unparseable_{jobId}",],
+                });
+            });
+
+        using var vm = CreateViewModel(database, backendApi);
+        vm.PollInterval = TimeSpan.Zero;
+
+        await vm.InitializeForCollectionAsync(1, "Partial Failure");
+        vm.TagAllMissing();
+        await WaitUntilAsync(() => !vm.IsTaggingActive && vm.Warnings.Count == 2);
+
+        await vm.ApplyPendingTagsAsync();
+
+        // Image 1 succeeded -> its warning was cleared; image 2 failed -> its warning remains
+        Assert.Single(vm.Warnings);
+        Assert.Equal(2, vm.Warnings[0].MediaId);
+        Assert.False(vm.VisibleItems[0].HasUnparseableSummary);
+        Assert.True(vm.VisibleItems[1].HasUnparseableSummary);
+    }
+
     private static IClientDatabaseService CreateConfiguredDatabase(List<MediaFileDTO> media,
         Dictionary<long, List<AppliedTagDTO>> tagsByMedia)
     {

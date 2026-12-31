@@ -657,8 +657,13 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
                 for (var i = 0; i < Warnings.Count; ++i)
                 {
                     var warning = Warnings[i];
-                    if (!warning.HasRawTag || !resolvedByRawTag.TryGetValue(warning.RawTag, out var parsedTag))
+                    if (!warning.HasRawTag ||
+                        !warningRawTagsByMedia.TryGetValue(warning.MediaId, out var trackedForMedia) ||
+                        !trackedForMedia.Contains(warning.RawTag) ||
+                        !resolvedByRawTag.TryGetValue(warning.RawTag, out var parsedTag))
+                    {
                         continue;
+                    }
 
                     ++matchedWarningCount;
                     resolvedRawTags.Add(warning.RawTag);
@@ -844,6 +849,7 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
 
         var totalTagsApplied = 0;
         var updatedImages = 0;
+        var appliedMediaIds = new HashSet<long>();
 
         try
         {
@@ -863,7 +869,11 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
                         return;
 
                     item.PromotePendingTagsToExisting(notifyParent: false);
+                    item.ClearUnparseableTags();
+                    item.ErrorText = null;
                     item.StatusText = "Applied";
+                    warningRawTagsByMedia.Remove(item.MediaId);
+                    appliedMediaIds.Add(item.MediaId);
                 });
             }
 
@@ -871,6 +881,8 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
             {
                 if (disposed)
                     return;
+
+                RemoveWarningsForMediaIds(appliedMediaIds);
 
                 StatusMessage = currentPageOnly
                     ? $"Applied {totalTagsApplied} tag(s) to {updatedImages} image(s) on page {CurrentPage}."
@@ -891,6 +903,11 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
             windowService?.ShowErrorWindow("Failed to apply tags", e);
             await RunOnUiThreadAsync(() =>
             {
+                if (disposed)
+                    return;
+
+                RemoveWarningsForMediaIds(appliedMediaIds);
+
                 StatusMessage = updatedImages > 0
                     ? $"Applied tags to {updatedImages} image(s), then encountered an error."
                     : "Failed to apply tags.";
@@ -1442,6 +1459,19 @@ public sealed partial class AutoTaggingWindowViewModel : ViewModelBase, IDisposa
             return;
 
         var removed = Warnings.RemoveAll(warning => warning.MediaId == item.MediaId && warning.HasRawTag);
+        if (removed > 0)
+        {
+            OnPropertyChanged(nameof(HasWarnings));
+            OnPropertyChanged(nameof(WarningsButtonText));
+        }
+    }
+
+    private void RemoveWarningsForMediaIds(HashSet<long> mediaIds)
+    {
+        if (mediaIds.Count == 0 || Warnings.Count == 0)
+            return;
+
+        var removed = Warnings.RemoveAll(warning => mediaIds.Contains(warning.MediaId));
         if (removed > 0)
         {
             OnPropertyChanged(nameof(HasWarnings));
