@@ -928,6 +928,29 @@ public class DatabaseService : IDatabaseService, IClientDatabaseService
             .ToListAsync();
     }
 
+    public async Task<List<Collection>> GetCollectionsContainingMediaAsync(long mediaId)
+    {
+        var collectionIds = await dbContext.Set<CollectionItem>()
+            .IgnoreQueryFilters()
+            .Where(ci => ci.MediaFileId == mediaId && !ci.Collection.IsDeleted)
+            .Select(ci => ci.CollectionId)
+            .ToListAsync();
+
+        if (collectionIds.Count == 0)
+            return new List<Collection>();
+
+        return await dbContext.Collections
+            .Include(c => c.Folders)
+            .Where(c => collectionIds.Contains(c.Id))
+            .OrderBy(c => c.NameLowerCase)
+            .ToListAsync();
+    }
+
+    async Task<List<CollectionDTO>> IClientDatabaseService.GetCollectionsContainingMediaAsync(long mediaId)
+    {
+        return (await GetCollectionsContainingMediaAsync(mediaId)).ConvertToDTO<Collection, CollectionDTO>();
+    }
+
     public async Task<string> GetMediaFolderPath(MediaFolder? folder)
     {
         if (folder == null)

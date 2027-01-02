@@ -1,0 +1,47 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:DualView.GUI.ViewModels"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:controls="using:DualView.GUI.Controls"
+        mc:Ignorable="d" d:DesignWidth="600" d:DesignHeight="450"
+        Width="640" Height="500"
+        MinWidth="320" MinHeight="260"
+        x:Class="DualView.GUI.Views.ImageCollectionsWindow"
+        x:DataType="vm:ImageCollectionsWindowViewModel"
+        Icon="/Assets/logo.ico"
+        Title="{Binding Title}">
+
+    <Design.DataContext>
+        <vm:ImageCollectionsWindowViewModel />
+    </Design.DataContext>
+
+    <Grid RowDefinitions="Auto,*,Auto" Margin="8" RowSpacing="6">
+        <StackPanel Grid.Row="0" Spacing="2">
+            <TextBlock Text="{Binding HeaderText}" FontWeight="Bold" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding StatusMessage}" Opacity="0.8" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto"
+                      BringIntoViewOnFocusChange="False">
+            <ItemsControl ItemsSource="{Binding Collections}" Padding="1 5 10 10">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel Orientation="Horizontal" HorizontalAlignment="Left" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <controls:MediaViewer Margin="5" Width="128" Height="196" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button Content="Refresh" Command="{Binding Refresh}" IsEnabled="{Binding !IsLoading}" />
+            <Button x:Name="CloseButton" Content="Close" />
+        </StackPanel>
+    </Grid>
+</Window>

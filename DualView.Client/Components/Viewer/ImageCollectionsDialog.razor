@@ -1,0 +1,106 @@
+@* Shows all collections an image belongs to, with links to open them *@
+@inherits LiveComponentBase
+
+@if (collections == null && !loadFailed)
+{
+    <LoadingSpinner/>
+}
+else if (collections == null)
+{
+    <p class="dialog-message text-secondary">Failed to load collections.</p>
+}
+else if (collections.Count == 0)
+{
+    <p class="dialog-message text-secondary">This image is not in any collection.</p>
+}
+else
+{
+    <MediaGrid Items="collections" GetItemUrl="GetCollectionUrl" Scrolls="false" Label="Collections"/>
+}
+
+<div class="dialog-buttons mt-3">
+    <button type="button" class="btn btn-primary" @onclick="() => Dialog.Close()">Close</button>
+</div>
+
+@code {
+    private List<MediaItem>? collections;
+    private bool loadFailed;
+    private int loadVersion;
+
+    [CascadingParameter]
+    public required DialogReference Dialog { get; set; }
+
+    [Parameter]
+    [EditorRequired]
+    public long MediaId { get; set; }
+
+    public static DialogReference Show(IDialogService dialogs, long mediaId, string? mediaName = null)
+    {
+        var title = string.IsNullOrWhiteSpace(mediaName)
+            ? "Collections"
+            : $"Collections for {mediaName}";
+        return dialogs.Show<ImageCollectionsDialog>(title,
+            new Dictionary<string, object?> { [nameof(MediaId)] = mediaId, }, DialogSize.Large);
+    }
+
+    protected override void Subscribe()
+    {
+        SignalR.OnCollectionUpdated += OnCollectionChanged;
+        SignalR.OnCollectionContentsUpdated += OnCollectionChanged;
+        SignalR.OnMediaUpdated += OnMediaUpdated;
+        Navigation.LocationChanged += OnLocationChanged;
+    }
+
+    protected override void Unsubscribe()
+    {
+        SignalR.OnCollectionUpdated -= OnCollectionChanged;
+        SignalR.OnCollectionContentsUpdated -= OnCollectionChanged;
+        SignalR.OnMediaUpdated -= OnMediaUpdated;
+        Navigation.LocationChanged -= OnLocationChanged;
+    }
+
+    protected override Task OnInitializedAsync()
+    {
+        return LoadAsync();
+    }
+
+    protected override Task RefreshAsync()
+    {
+        return LoadAsync();
+    }
+
+    private static string GetCollectionUrl(MediaItem item)
+    {
+        return $"collection/{item.Id}";
+    }
+
+    private async Task LoadAsync()
+    {
+        var version = ++loadVersion;
+        loadFailed = !await TryAsync("Failed to load collections", async () =>
+        {
+            var loaded = await Database.GetCollectionsContainingMediaAsync(MediaId);
+
+            if (version != loadVersion || Disposed)
+                return;
+
+            collections = loaded.Select(MediaItem.From).ToList();
+        });
+    }
+
+    private void OnCollectionChanged(long collectionId)
+    {
+        RunInBackground("Failed to refresh collections", LoadAsync);
+    }
+
+    private void OnMediaUpdated(long mediaId)
+    {
+        if (mediaId == MediaId)
+            RunInBackground("Failed to refresh collections", LoadAsync);
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        Dialog.Close();
+    }
+}

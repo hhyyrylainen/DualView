@@ -41,7 +41,7 @@
                     <MenuItem Header="Copy ID" Command="{Binding RequestIDCopy}" />
                     <MenuItem Header="Send to import" Command="{Binding SendToImport}"
                               IsEnabled="{Binding HasServerMedia}" />
-                    <MenuItem Header="Show collections this is in" Command="{Binding FinCollectionsThisIsIn}"
+                    <MenuItem Header="Show collections this is in" Command="{Binding FindCollectionsThisIsIn}"
                               IsEnabled="{Binding HasServerMedia}" />
                     <Separator />
                     <MenuItem Header="{Binding DeleteMediaMenuHeader}" Command="{Binding ToggleDeleteMedia}"

@@ -363,10 +363,18 @@ public class ImageViewerWindowViewModel : ViewModelBase, IDisposable
         _ = RedetectTypeAsync();
     }
 
-    public void FinCollectionsThisIsIn()
+    public void FindCollectionsThisIsIn()
     {
-        // TODO: open a window that shows all collections this image is in and allows double clicking to open those collections.
-        // windowService?.
+        if (windowService == null || !HasServerMedia || currentMediaFileId == 0)
+        {
+            windowService?.ShowNoticeWindow("Only server media can be in collections.");
+            return;
+        }
+
+        var mediaId = currentMediaFileId;
+        var mediaName = string.IsNullOrWhiteSpace(currentMediaName) ? null : currentMediaName;
+        windowService.ShowWindow<ImageCollectionsWindowViewModel>(collectionsWindow =>
+            _ = collectionsWindow.InitializeAsync(mediaId, mediaName));
     }
 
     public void OpenMediaEditor()

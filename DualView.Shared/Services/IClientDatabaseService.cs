@@ -15,6 +15,7 @@ public interface IClientDatabaseService : IDatabaseCommonService
     public Task<MediaFolderDTO?> GetMediaFolderFromPathAsync(string path);
     public Task<MediaFileDTO?> GetMediaFileAsync(long mediaId);
     public Task<CollectionDTO?> GetCollectionAsync(long collectionId);
+    public Task<List<CollectionDTO>> GetCollectionsContainingMediaAsync(long mediaId);
     public Task<List<MediaFileDTO>> GetCollectionContents(long collectionId);
     public Task<CollectionBrowseInfoDTO> GetCollectionBrowseInfoAsync(long collectionId, long? mediaId = null);
     public Task<MediaFileDTO?> GetCollectionMediaAtIndexAsync(long collectionId, int index);

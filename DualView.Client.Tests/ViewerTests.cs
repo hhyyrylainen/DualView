@@ -209,6 +209,51 @@ public class ViewerTests : WebTestBase
     }
 
     [Test]
+    public async Task CollectionsContainingImageCanBeShownAndOpened()
+    {
+        var first = await Data.CreateCollectionAsync(TestData.UniqueName("First Collection"), 1);
+        var second = await Data.CreateCollectionAsync(TestData.UniqueName("Second Collection"), 1);
+        var section = await Data.CreateSectionAsync(TestData.UniqueName("Standalone"), 1);
+        var mediaId = first.MediaIds[0];
+
+        await Server.Database.AddMediaToCollection([mediaId,], second.Id, 2);
+
+        // From the viewer page, both collections are listed and clicking one opens it
+        await OpenAsync($"/view/{mediaId}");
+        await Expect(Info).ToHaveTextAsync("64x48");
+        await ChooseAsync("Image", "Show collections this is in");
+        await Expect(Dialog.Locator(".media-item")).ToHaveCountAsync(2);
+        await Expect(Dialog).ToContainTextAsync(first.Name);
+        await Expect(Dialog).ToContainTextAsync(second.Name);
+
+        await Page.SetViewportSizeAsync(400, 800);
+        await AssertNoHorizontalOverflowAsync();
+        await Page.SetViewportSizeAsync(1280, 800);
+
+        await Dialog.Locator(".media-item", new() { HasText = second.Name }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(new Regex($"/collection/{second.Id}$"));
+        await Expect(Page.Locator("dialog[open]")).ToHaveCountAsync(0);
+        await Expect(Page.Locator("h1")).ToHaveTextAsync(second.Name);
+
+        // From the viewer overlay on a collection page, opening another collection closes both dialogs
+        await Page.Locator(".media-item", new() { HasText = $"{first.Name} 1.png" }).DblClickAsync();
+        await Expect(Info).ToContainTextAsync("64x48");
+        await ChooseAsync("Image", "Show collections this is in");
+        await Expect(Page.Locator("dialog[open]")).ToHaveCountAsync(2);
+
+        await Dialog.Locator(".media-item", new() { HasText = first.Name }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(new Regex($"/collection/{first.Id}$"));
+        await Expect(Page.Locator("dialog[open]")).ToHaveCountAsync(0);
+        await Expect(Page.Locator("h1")).ToHaveTextAsync(first.Name);
+
+        // An image not in any collection shows an empty message
+        await OpenAsync($"/view/{section.MediaIds[0]}");
+        await Expect(Info).ToHaveTextAsync("64x48");
+        await ChooseAsync("Image", "Show collections this is in");
+        await Expect(Dialog).ToContainTextAsync("This image is not in any collection.");
+    }
+
+    [Test]
     public async Task MissingMediaShowsMessage()
     {
         AllowBrowserErrors = true;

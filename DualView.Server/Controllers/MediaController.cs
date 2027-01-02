@@ -208,6 +208,13 @@ public class MediaController : Controller
         return await databaseService.GetMediaCollectionsAsync(mediaId);
     }
 
+    [HttpGet("{mediaId:long}/collectionDetails")]
+    public async Task<ActionResult<List<CollectionDTO>>> GetCollectionDetailsMediaIsIn([Required] long mediaId)
+    {
+        var collections = await databaseService.GetCollectionsContainingMediaAsync(mediaId);
+        return collections.ConvertToDTO<Collection, CollectionDTO>();
+    }
+
     [HttpGet("{mediaId:long}/siblings")]
     public async Task<ActionResult<List<MediaFileDTO>>> GetSiblings([Required] long mediaId)
     {

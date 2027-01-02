@@ -162,6 +162,12 @@ public abstract class HttpDatabaseAccessBase : IClientDatabaseService
                new List<long>();
     }
 
+    public async Task<List<CollectionDTO>> GetCollectionsContainingMediaAsync(long mediaId)
+    {
+        return await HttpClient.GetFromJsonAsync<List<CollectionDTO>>($"api/v1/media/{mediaId}/collectionDetails") ??
+               new List<CollectionDTO>();
+    }
+
     public async Task<List<MediaFileDTO>> GetMediaFileSiblingsAsync(long mediaId)
     {
         return await HttpClient.GetFromJsonAsync<List<MediaFileDTO>>($"api/v1/media/{mediaId}/siblings") ??

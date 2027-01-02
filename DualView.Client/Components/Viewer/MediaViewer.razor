@@ -18,6 +18,8 @@
             <MenuItem Href="@($"edit/{shown?.Id}")" Disabled="status == null">Edit This...</MenuItem>
             <MenuItem OnClick="CopyId">Copy ID</MenuItem>
             <MenuItem OnClick="SendToImport" Disabled="status == null">Send to import</MenuItem>
+            <MenuItem OnClick="ShowCollections" Disabled="status == null">Show collections this is in</MenuItem>
+            <hr class="dropdown-divider"/>
             <MenuItem OnClick="ToggleDeleted" Disabled="status == null" Dangerous="!IsDeleted">
                 @(IsDeleted ? "Restore this" : "Delete this")
             </MenuItem>
@@ -399,6 +401,11 @@
     {
         return TryAsync("Failed to send media to import",
             () => Database.AddMediaToActiveUploadSectionAsync([status!.Id]));
+    }
+
+    private void ShowCollections()
+    {
+        ImageCollectionsDialog.Show(Dialogs, status!.Id, status.OriginalFileName);
     }
 
     private async Task ToggleDeleted()

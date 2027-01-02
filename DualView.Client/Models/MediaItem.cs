@@ -59,6 +59,12 @@ public sealed record MediaItem(MediaItemType Type, long Id, string Name, MediaTy
         return new MediaItem(MediaItemType.Folder, folder.Id, folder.Name);
     }
 
+    public static MediaItem From(CollectionDTO collection)
+    {
+        return new MediaItem(MediaItemType.Collection, collection.Id, collection.Name,
+            ThumbnailUrl: $"api/v1/Collection/{collection.Id}/thumbnail");
+    }
+
     public static MediaItem From(MediaFileDTO media)
     {
         return FromMedia(media.Id, media.OriginalFileName, media.MediaType);

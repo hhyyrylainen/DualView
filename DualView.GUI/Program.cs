@@ -226,6 +226,7 @@ sealed class Program
         services.AddTransient<InformationWindowViewModel>();
         services.AddTransient<TextEditWindowViewModel>();
         services.AddTransient<MediaCollectionWindowViewModel>();
+        services.AddTransient<ImageCollectionsWindowViewModel>();
         services.AddTransient<ExportSetupWindowViewModel>();
         services.AddTransient<ImportWindowViewModel>();
         services.AddTransient<ImportSectionWindowViewModel>();

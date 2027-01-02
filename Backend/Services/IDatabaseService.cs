@@ -43,6 +43,7 @@ public interface IDatabaseService : IDatabaseCommonService, IDisposable
     public Task<MediaFolder?> GetMediaFolderFromPathAsync(string path);
 
     public Task<List<Collection>> GetCollectionsInFolderAsync(long folderId);
+    public Task<List<Collection>> GetCollectionsContainingMediaAsync(long mediaId);
     public Task<Collection?> GetCollectionByNameAsync(string name);
 
     // Collections
